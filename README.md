@@ -1,5 +1,7 @@
 # Tank Arena (C++17 / raylib)
 
+https://github.com/user-attachments/assets/6d363e9c-3642-4a90-80c3-c5a638a11a3d
+
 > A 2D top-down ricochet tank battle game in C++ & raylib featuring 9 AI archetypes, procedural audio synthesis, and LLM-powered tank battles. Inspired by Wii Play: Tanks!
 
 外部画像・音声ファイルを一切使わず、図形描画とプロシージャル波形合成だけで構成された見下ろし型2Dタンク対戦ゲームです。
