@@ -316,7 +316,7 @@ void TankGame::LoadStage(int index, bool preserveDefeatedEnemies) {
     const int normalizedIndex = ((index % kStageCount) + kStageCount) % kStageCount;
     const bool keepDefeated = preserveDefeatedEnemies &&
                               (normalizedIndex == currentStageIndex_) &&
-                              (gameMode_ != GameMode::AIBattle);
+                              IsCampaignMode();
     if (!keepDefeated) {
         defeatedEnemySlots_.clear();
     }
@@ -330,7 +330,7 @@ void TankGame::LoadStage(int index, bool preserveDefeatedEnemies) {
     explosions_.clear();
     treadMarks_.clear();
     smokeParticles_.clear();
-    nextTankId_ = (gameMode_ == GameMode::AIBattle) ? 0 : 1;
+    nextTankId_ = IsCampaignMode() ? 1 : 0;
     elapsedTime_ = 0.0f;
     lastClearGrantedLife_ = false;
     winnerName_.clear();
@@ -401,7 +401,7 @@ void TankGame::LoadStage(int index, bool preserveDefeatedEnemies) {
         }
     }
 
-    if (gameMode_ != GameMode::AIBattle) {
+    if (IsCampaignMode()) {
         if (defeatedEnemySlots_.size() < static_cast<std::size_t>(enemySlot)) {
             defeatedEnemySlots_.resize(static_cast<std::size_t>(enemySlot), false);
         }
@@ -413,7 +413,7 @@ void TankGame::LoadStage(int index, bool preserveDefeatedEnemies) {
         }
     }
 
-    if (gameMode_ == GameMode::AIBattle) {
+    if (gameMode_ == GameMode::AIBattle || gameMode_ == GameMode::HumanVsAI) {
         const Vector2 corners[4] = {
             Vector2{100.0f, 300.0f},
             Vector2{700.0f, 300.0f},
@@ -429,10 +429,50 @@ void TankGame::LoadStage(int index, bool preserveDefeatedEnemies) {
         const Vector2* spawns = (aiFighters_ >= 3) ? fourCorners : corners;
         for (int i = 0; i < aiFighters_; ++i) {
             const Vector2 pos = FindNearestOpenPos(spawns[i]);
-            tanks_.push_back(CreateExternalFighter(i, pos));
+            if (gameMode_ == GameMode::HumanVsAI && i == 0) {
+                Tank hero;
+                hero.id = 0;
+                hero.specIndex = -1;
+                hero.control = ControlType::Player;
+                hero.displayName = "PLAYER";
+                hero.pos = pos;
+                hero.prevPos = pos;
+                hero.bodyAngle = 0.0f;
+                hero.turretAngle = 0.0f;
+                hero.extTurretAngle = 0.0f;
+                hero.moveSpeed = kPlayerMoveSpeed;
+                hero.turnSpeed = kTankTurnSpeed;
+                hero.bulletSpeed = kBaseBulletSpeed;
+                hero.maxBounces = 1;
+                hero.maxBullets = kMaxBulletsPerTank;
+                hero.maxBombs = kMaxBombsPerTank;
+                hero.fireInterval = kPlayerFireCooldown;
+                hero.fireCooldown = 0.0f;
+                hero.alive = true;
+                hero.bodyColor = Color{58, 128, 204, 255};
+                hero.turretColor = Color{36, 84, 150, 255};
+                hero.treadColor = Color{52, 56, 62, 255};
+                tanks_.push_back(hero);
+                nextTankId_ = 1;
+            } else {
+                Tank aiTank = CreateExternalFighter(i, pos);
+                if (gameMode_ == GameMode::HumanVsAI) {
+                    aiTank.displayName = (aiFighters_ == 2) ? "AI" : ("AI-" + std::to_string(i));
+                    aiTank.extStrategy = TacticalStrategy::FlankAttack;
+                    aiTank.extDodgeBullets = true;
+                }
+                tanks_.push_back(aiTank);
+            }
         }
-        statusToast_ = "AI BATTLE (" + std::to_string(aiFighters_) + " tanks) - Stage " +
-                       std::to_string(currentStageIndex_ + 1);
+        if (gameMode_ == GameMode::HumanVsAI) {
+            statusToast_ = (aiFighters_ > 2)
+                ? ("HUMAN vs " + std::to_string(aiFighters_ - 1) + " AI - Stage " +
+                   std::to_string(currentStageIndex_ + 1))
+                : ("HUMAN vs AI - Stage " + std::to_string(currentStageIndex_ + 1));
+        } else {
+            statusToast_ = "AI BATTLE (" + std::to_string(aiFighters_) + " tanks) - Stage " +
+                           std::to_string(currentStageIndex_ + 1);
+        }
     } else if (keepDefeated && skippedEnemies > 0) {
         statusToast_ = "Retry Stage " + std::to_string(currentStageIndex_ + 1) + ": " + stage.name +
                        " (" + std::to_string(CountAliveEnemies()) + " left)";
@@ -507,7 +547,7 @@ bool TankGame::DebugSpawnEnemy(int specIndex) {
     tanks_.push_back(CreateEnemyFromSpec(specIndex, spawnPos));
 
     const Tank* player = FindPlayerTank();
-    if (player != nullptr && player->alive && state_ == GameState::Victory && gameMode_ != GameMode::AIBattle) {
+    if (player != nullptr && player->alive && state_ == GameState::Victory && IsCampaignMode()) {
         state_ = GameState::Playing;
     }
 
@@ -527,9 +567,14 @@ void TankGame::ApplyApiCommands() {
         }
         bool modeChanged = false;
         if (resetCmd.hasMode) {
-            const GameMode nextMode = (resetCmd.mode == 2)
-                ? GameMode::AIBattle
-                : ((resetCmd.mode == 1) ? GameMode::AIVsCpu : GameMode::Normal);
+            GameMode nextMode = GameMode::Normal;
+            if (resetCmd.mode == 3) {
+                nextMode = GameMode::HumanVsAI;
+            } else if (resetCmd.mode == 2) {
+                nextMode = GameMode::AIBattle;
+            } else if (resetCmd.mode == 1) {
+                nextMode = GameMode::AIVsCpu;
+            }
             modeChanged = (nextMode != gameMode_);
             gameMode_ = nextMode;
             aiFighters_ = resetCmd.fighters;
@@ -538,7 +583,7 @@ void TankGame::ApplyApiCommands() {
         const bool retryFromFail = (!resetCmd.newRun && !modeChanged &&
                                     state_ == GameState::StageFailed &&
                                     targetStage == currentStageIndex_ &&
-                                    gameMode_ != GameMode::AIBattle);
+                                    IsCampaignMode());
         if (resetCmd.newRun || modeChanged) {
             StartNewCampaign(targetStage);
         } else {
@@ -560,6 +605,9 @@ void TankGame::ApplyApiCommands() {
         }
         if (tank->control == ControlType::EnemyAI) {
             continue; // External API only drives Player (tank 0) or ExternalAI tanks.
+        }
+        if (gameMode_ == GameMode::HumanVsAI && tank->control == ControlType::Player) {
+            continue; // Human vs AI ではプレイヤー操作機（id=0）への外部上書きを防ぐ
         }
 
         if (!cmd.label.empty()) {
@@ -684,7 +732,7 @@ void TankGame::StepSimulation(float dt) {
         bombs_.end());
 
     // vs CPU モードでは、他に生存敵がいる限り撃破済みスロットを記録してリトライ時に復活させない。
-    if (gameMode_ != GameMode::AIBattle && CountAliveEnemies() > 0) {
+    if (IsCampaignMode() && CountAliveEnemies() > 0) {
         for (const Tank& tank : tanks_) {
             if (tank.control == ControlType::EnemyAI && !tank.alive && tank.stageEnemySlot >= 0) {
                 const std::size_t slot = static_cast<std::size_t>(tank.stageEnemySlot);
@@ -695,7 +743,7 @@ void TankGame::StepSimulation(float dt) {
         }
     }
 
-    if (gameMode_ == GameMode::AIBattle) {
+    if (gameMode_ == GameMode::AIBattle || gameMode_ == GameMode::HumanVsAI) {
         const int alive = CountAliveTanks();
         if (alive <= 1) {
             std::string winner = "DRAW";
@@ -791,6 +839,8 @@ void TankGame::Update(float dt) {
     if (IsKeyPressed(KEY_TAB)) {
         GameMode nextMode = GameMode::Normal;
         if (gameMode_ == GameMode::Normal) {
+            nextMode = GameMode::HumanVsAI;
+        } else if (gameMode_ == GameMode::HumanVsAI) {
             nextMode = GameMode::AIVsCpu;
         } else if (gameMode_ == GameMode::AIVsCpu) {
             nextMode = GameMode::AIBattle;
@@ -835,7 +885,7 @@ void TankGame::Update(float dt) {
     if (IsKeyPressed(KEY_R)) {
         if (state_ == GameState::GameOver) {
             StartNewCampaign(0);
-        } else if (state_ == GameState::StageFailed && gameMode_ != GameMode::AIBattle) {
+        } else if (state_ == GameState::StageFailed && IsCampaignMode()) {
             LoadStage(currentStageIndex_, true);
         } else {
             Reset();
@@ -843,7 +893,7 @@ void TankGame::Update(float dt) {
         return;
     }
 
-    if (gameMode_ != GameMode::AIBattle) {
+    if (IsCampaignMode()) {
         for (int i = 0; i < kEnemySpecCount; ++i) {
             if (IsKeyPressed(KEY_ONE + i)) {
                 DebugSpawnEnemy(i);
@@ -853,7 +903,7 @@ void TankGame::Update(float dt) {
 
     if (IsKeyPressed(KEY_ENTER)) {
         if (state_ == GameState::Victory) {
-            if (campaignCleared_ && gameMode_ != GameMode::AIBattle) {
+            if (campaignCleared_ && IsCampaignMode()) {
                 StartNewCampaign(0);
             } else {
                 LoadStage((currentStageIndex_ + 1) % kStageCount);
@@ -861,7 +911,7 @@ void TankGame::Update(float dt) {
             return;
         }
         if (state_ == GameState::StageFailed) {
-            LoadStage(currentStageIndex_, gameMode_ != GameMode::AIBattle);
+            LoadStage(currentStageIndex_, IsCampaignMode());
             return;
         }
         if (state_ == GameState::GameOver) {
@@ -965,6 +1015,10 @@ void TankGame::Draw() const {
     }
 }
 
+bool TankGame::IsCampaignMode() const {
+    return gameMode_ == GameMode::Normal || gameMode_ == GameMode::AIVsCpu;
+}
+
 const Tank* TankGame::FindPlayerTank() const {
     for (const Tank& tank : tanks_) {
         if (tank.control == ControlType::Player) {
@@ -1010,6 +1064,16 @@ int TankGame::CountAliveEnemies() const {
     return count;
 }
 
+int TankGame::CountAliveExternalAIs() const {
+    int count = 0;
+    for (const Tank& tank : tanks_) {
+        if (tank.control == ControlType::ExternalAI && tank.alive) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 int TankGame::CountActiveBullets(int ownerId) const {
     int count = 0;
     for (const Bullet& bullet : bullets_) {
@@ -1040,8 +1104,7 @@ void TankGame::UpdateInteractiveBgm() {
     const bool pausedThinking = (stepSyncMode_ && stepBudget_ <= 0.0001f);
     std::array<float, SoundSystem::kBgmTrackCount> targets = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
-    if (gameMode_ == GameMode::AIBattle) {
-        targets[0] = 1.0f;
+    if (gameMode_ == GameMode::AIBattle || gameMode_ == GameMode::HumanVsAI) {
         targets[1] = pausedThinking ? 0.15f : 1.0f;
         targets[2] = 0.85f;
         targets[3] = 0.0f;
@@ -1767,7 +1830,9 @@ std::string TankGame::BuildStateJson() const {
     const StageDef& stage = kStages[static_cast<std::size_t>(currentStageIndex_)];
     const char* modeStr = (gameMode_ == GameMode::AIBattle)
         ? "ai_battle"
-        : ((gameMode_ == GameMode::AIVsCpu) ? "ai_vs_cpu" : "normal");
+        : ((gameMode_ == GameMode::HumanVsAI)
+               ? "human_vs_ai"
+               : ((gameMode_ == GameMode::AIVsCpu) ? "ai_vs_cpu" : "normal"));
     const char* stateStr = "playing";
     if (state_ == GameState::Victory) {
         stateStr = "victory";
@@ -1914,7 +1979,8 @@ std::string TankGame::BuildStateJson() const {
 }
 
 void TankGame::DrawCrosshair() const {
-    if (state_ != GameState::Playing || gameMode_ != GameMode::Normal) {
+    if (state_ != GameState::Playing ||
+        (gameMode_ != GameMode::Normal && gameMode_ != GameMode::HumanVsAI)) {
         return;
     }
     const Vector2 mouse = GetMousePosition();
@@ -1942,6 +2008,23 @@ void TankGame::DrawHud() const {
     if (gameMode_ == GameMode::AIBattle) {
         const std::string aliveText = "AI BATTLE  ALIVE:" + std::to_string(CountAliveTanks());
         DrawText(aliveText.c_str(), 225, 10, 14, Color{160, 235, 255, 255});
+    } else if (gameMode_ == GameMode::HumanVsAI) {
+        const Tank* player = FindPlayerTank();
+        const int remainingAmmo = (player != nullptr)
+            ? std::max(0, player->maxBullets - CountActiveBullets(player->id))
+            : 0;
+        const int remainingBombs = (player != nullptr)
+            ? std::max(0, player->maxBombs - CountActiveBombs(player->id))
+            : 0;
+        const std::string ammoText = "A:" + std::to_string(remainingAmmo) + "/" +
+                                     std::to_string(kMaxBulletsPerTank);
+        const std::string bombText = "B:" + std::to_string(remainingBombs);
+        const std::string aiText = "AI:" + std::to_string(CountAliveExternalAIs());
+
+        DrawText("PvAI", 216, 10, 14, Color{160, 235, 255, 255});
+        DrawText(ammoText.c_str(), 264, 10, 14, RAYWHITE);
+        DrawText(bombText.c_str(), 312, 10, 14, (remainingBombs > 0) ? SKYBLUE : GRAY);
+        DrawText(aiText.c_str(), 348, 10, 14, Color{255, 140, 130, 255});
     } else {
         const Tank* player = FindPlayerTank();
         const int remainingAmmo = (player != nullptr)
@@ -1985,9 +2068,11 @@ void TankGame::DrawHud() const {
 
     const char* hint = (gameMode_ == GameMode::AIBattle)
         ? "AI vs AI | Tab:Mode | F8:StepSync | P:Replay | F10:Save | [/]:Stage | M:Mute"
-        : ((gameMode_ == GameMode::AIVsCpu)
-               ? "AI vs CPU | Tab:Mode | F8:StepSync | P:Replay | 1-9:Spawn | [/]:Stage | M:Mute"
-               : "WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode F8:StepSync P:Replay M:Mute");
+        : ((gameMode_ == GameMode::HumanVsAI)
+               ? "Human vs AI | WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode R:Rematch [/]:Stage"
+               : ((gameMode_ == GameMode::AIVsCpu)
+                      ? "AI vs CPU | Tab:Mode | F8:StepSync | P:Replay | 1-9:Spawn | [/]:Stage | M:Mute"
+                      : "WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode F8:StepSync P:Replay M:Mute"));
     const int hintWidth = MeasureText(hint, 13);
     DrawText(hint, (kScreenWidth - hintWidth) / 2, kScreenHeight - 21, 13, Color{230, 230, 230, 255});
 
@@ -2023,6 +2108,18 @@ void TankGame::DrawEndOverlay() const {
     if (state_ == GameState::Victory) {
         if (gameMode_ == GameMode::AIBattle) {
             title = (winnerName_ == "DRAW") ? "DRAW!" : (winnerName_ + " WINS!");
+            subtitle = "ENTER: Next Stage  |  R: Rematch  |  Tab: Mode";
+        } else if (gameMode_ == GameMode::HumanVsAI) {
+            if (winnerName_ == "DRAW") {
+                title = "DRAW!";
+                titleColor = LIGHTGRAY;
+            } else if (winnerName_ == "PLAYER") {
+                title = "PLAYER WINS!";
+                titleColor = GOLD;
+            } else {
+                title = winnerName_ + " WINS!";
+                titleColor = Color{255, 115, 105, 255};
+            }
             subtitle = "ENTER: Next Stage  |  R: Rematch  |  Tab: Mode";
         } else if (campaignCleared_) {
             title = "ALL 30 STAGES CLEAR!";

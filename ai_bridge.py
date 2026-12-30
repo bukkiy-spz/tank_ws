@@ -793,8 +793,8 @@ def run_step_sync_loop(active: list[tuple[int, str]], base_url: str, target_mode
                 stage_idx = int(state.get("stage_index", 0))
                 stage_count = int(state.get("stage_count", 30))
                 payload: dict = {"step_sync": True}
-                if target_mode == "ai_battle":
-                    payload["mode"] = "ai_battle"
+                if target_mode in ("ai_battle", "human_vs_ai"):
+                    payload["mode"] = target_mode
                     payload["fighters"] = needed_fighters
                     payload["stage"] = args.stage if args.stage >= 0 else (stage_idx + 1) % stage_count
                 elif st == "victory":
@@ -867,7 +867,7 @@ def main() -> int:
                         help="Simulation seconds to advance per step-sync turn")
     parser.add_argument("--interval", type=float, default=1.0, help="Min seconds between LLM requests (real-time)")
     parser.add_argument("--auto-reset", action="store_true", help="Auto-advance / retry after finish")
-    parser.add_argument("--mode", choices=["auto", "normal", "ai_vs_cpu", "ai_battle"], default="auto")
+    parser.add_argument("--mode", choices=["auto", "normal", "human_vs_ai", "ai_vs_cpu", "ai_battle"], default="auto")
     parser.add_argument("--stage", type=int, default=-1, help="Stage index (0-29) for initial/auto reset")
     parser.add_argument("--gemini-model", default="gemini-2.5-flash")
     parser.add_argument("--openai-model", default="gpt-4o-mini")
@@ -898,13 +898,25 @@ def main() -> int:
 
     target_mode = args.mode
     if target_mode == "auto":
-        target_mode = "ai_battle" if len(active) >= 2 else "ai_vs_cpu"
+        if all(i >= 1 for i, _ in active) or (state.get("mode") == "human_vs_ai" and not any(i == 0 for i, _ in active)):
+            target_mode = "human_vs_ai"
+        elif len(active) >= 2:
+            target_mode = "ai_battle"
+        else:
+            target_mode = "ai_vs_cpu"
 
-    needed_fighters = max(2, max(i for i, _ in active) + 1) if target_mode == "ai_battle" else 2
+    if target_mode == "human_vs_ai" and any(i == 0 for i, _ in active):
+        print(
+            "[WARN] In human_vs_ai mode, tank_id 0 is the human player. Use --p1 (e.g. --p1 local or --p1 bot) to control the AI.",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    needed_fighters = max(2, max(i for i, _ in active) + 1) if target_mode in ("ai_battle", "human_vs_ai") else 2
     need_reset = (
         state.get("mode") != target_mode
         or bool(state.get("step_sync", False)) != bool(args.step_sync)
-        or (target_mode == "ai_battle" and len(state.get("tanks", [])) < needed_fighters)
+        or (target_mode in ("ai_battle", "human_vs_ai") and len(state.get("tanks", [])) < needed_fighters)
     )
     if need_reset:
         payload: dict = {"mode": target_mode, "fighters": needed_fighters, "step_sync": bool(args.step_sync)}
@@ -942,8 +954,8 @@ def main() -> int:
                         print(f"State={st} stage={stage_idx + 1}/{stage_count} lives={cur.get('lives')} winner={cur.get('winner')} replay={cur.get('last_replay')}", flush=True)
                         time.sleep(2.0)
                         payload = {}
-                        if target_mode == "ai_battle":
-                            payload["mode"] = "ai_battle"
+                        if target_mode in ("ai_battle", "human_vs_ai"):
+                            payload["mode"] = target_mode
                             payload["fighters"] = needed_fighters
                             payload["stage"] = args.stage if args.stage >= 0 else (stage_idx + 1) % stage_count
                         elif st == "victory":

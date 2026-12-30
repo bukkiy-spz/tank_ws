@@ -874,7 +874,7 @@ void TankGame::UpdateExternalTacticalAI(Tank& tank, float dt) {
         const float maxTurn = (dodging ? kEnemyBodyTurnSpeed * 1.8f : kDirectionalTurnSpeed) * dt;
         tank.bodyAngle = NormalizeAngle(tank.bodyAngle + ClampFloat(diff, -maxTurn, maxTurn));
 
-        const float speedScale = dodging ? 1.15f : std::max(0.25f, std::cos(diff));
+        const float speedScale = dodging ? 1.0f : std::max(0.25f, std::cos(diff));
         tank.pos.x += moveDir.x * tank.moveSpeed * speedScale * dt;
         tank.pos.y += moveDir.y * tank.moveSpeed * speedScale * dt;
     }

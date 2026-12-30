@@ -448,6 +448,8 @@ void ApiServer::HandleClient(std::uintptr_t clientSocket) {
             reset.hasMode = true;
             if (lm == "ai_battle") {
                 reset.mode = 2;
+            } else if (lm == "human_vs_ai" || lm == "player_vs_ai" || lm == "p_vs_ai") {
+                reset.mode = 3;
             } else if (lm == "ai_vs_cpu" || lm == "ai_vs_ai_cpu") {
                 reset.mode = 1;
             } else {

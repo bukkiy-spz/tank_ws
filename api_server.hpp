@@ -48,7 +48,7 @@ struct ApiActionCmd {
 struct ApiResetCmd {
     int stageIndex = -1; // -1 = keep current stage
     bool hasMode = false;
-    int mode = 0;        // 0 = normal, 1 = ai_vs_cpu, 2 = ai_battle
+    int mode = 0;        // 0 = normal, 1 = ai_vs_cpu, 2 = ai_battle, 3 = human_vs_ai
     int fighters = 2;
     bool newRun = false;
     bool hasStepSync = false;

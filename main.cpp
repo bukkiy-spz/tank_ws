@@ -25,6 +25,8 @@ int main(int argc, char* argv[]) {
             startMode = GameMode::AIBattle;
         } else if (std::strcmp(argv[i], "--ai-vs-cpu") == 0) {
             startMode = GameMode::AIVsCpu;
+        } else if (std::strcmp(argv[i], "--human-vs-ai") == 0) {
+            startMode = GameMode::HumanVsAI;
         } else if (std::strcmp(argv[i], "--fighters") == 0 && i + 1 < argc) {
             fighters = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--stage") == 0 && i + 1 < argc) {

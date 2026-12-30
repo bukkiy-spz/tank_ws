@@ -74,10 +74,12 @@ private:
     bool replaySavedForMatch_ = false;
     std::string lastReplayPath_;
 
+    bool IsCampaignMode() const;
     const Tank* FindPlayerTank() const;
     Tank* FindTankById(int id);
     int CountAliveTanks() const;
     int CountAliveEnemies() const;
+    int CountAliveExternalAIs() const;
     int CountActiveBullets(int ownerId) const;
     int CountActiveBombs(int ownerId) const;
     void UpdateInteractiveBgm();

@@ -77,9 +77,10 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -Werror main.cpp game.cpp ai.cpp aud
 ### 1. `tank.exe` 起動オプション
 | オプション | 説明 |
 |---|---|
+| `--human-vs-ai` | 人 vs AI モード（同一車体性能の戦車で人間と AI が対戦）で起動 |
 | `--ai-vs-cpu` | AI vs CPU モード（ステージ1〜30を外部AIが攻略）で起動 |
 | `--ai-battle` | AI vs AI バトルモードで起動 |
-| `--fighters N` | AI vs AI の対戦数（`2`〜`4`） |
+| `--fighters N` | AI vs AI / 人 vs AI の合計対戦数（`2`〜`4`） |
 | `--stage N` | 開始ステージ番号を指定（`1`〜`30`） |
 | `--port PORT` | HTTP API の待ち受けポート（デフォルト: `8765`） |
 | `--step-sync` | 思考待機中にゲームを一時停止し、60FPS リプレイを自動保存するモードで起動 |
@@ -94,7 +95,22 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -Werror main.cpp game.cpp ai.cpp aud
 .\tank.exe --stage 10
 ```
 
-### 3. Bot 同士の AI vs AI バトル（動作確認用）
+### 3. 人 vs AI モード（同一車体性能）
+**内蔵戦術AIと単体で対戦（ブリッジ不要）:**
+```powershell
+.\tank.exe --human-vs-ai
+```
+**ローカル LLM / Bot を相手（`--p1`）にして対戦:**
+```powershell
+# Bot と対戦
+Start-Process .\tank.exe -ArgumentList "--human-vs-ai"; python ai_bridge.py --p1 bot
+
+# LM Studio のローカル LLM と対戦
+Start-Process .\tank.exe -ArgumentList "--human-vs-ai"; python ai_bridge.py --p1 local --local-url http://127.0.0.1:1234/v1/chat/completions --local-model auto --control-mode tactical
+```
+※人 vs AI モードでは `tank_id=0` が人間操作機、`tank_id=1` 以降が AI 機です。移動速度・弾速・反射回数（1回）・同時弾数（5発）・地雷数（1個）・連射間隔はすべて同じ性能になります。
+
+### 4. Bot 同士の AI vs AI バトル（動作確認用）
 **PowerShell 1行で起動:**
 ```powershell
 Start-Process .\tank.exe -ArgumentList "--ai-battle --fighters 2"; python ai_bridge.py --p0 bot --p1 bot --auto-reset
@@ -109,7 +125,7 @@ Start-Process .\tank.exe -ArgumentList "--ai-battle --fighters 2"; python ai_bri
 python ai_bridge.py --p0 bot --p1 bot --auto-reset
 ```
 
-### 4. ローカル LLM（LM Studio / Ollama）で AI vs CPU
+### 5. ローカル LLM（LM Studio / Ollama）で AI vs CPU
 LM Studio 等で OpenAI 互換サーバーを起動（デフォルト: `http://127.0.0.1:1234`）した状態で実行します。
 
 **滑らかなリアルタイム戦術モード（推奨）:**
@@ -122,7 +138,7 @@ Start-Process .\tank.exe -ArgumentList "--ai-vs-cpu"; python ai_bridge.py --p0 l
 Start-Process .\tank.exe -ArgumentList "--ai-vs-cpu --step-sync"; python ai_bridge.py --p0 local --local-url http://127.0.0.1:1234/v1/chat/completions --local-model auto --step-sync --step-seconds 0.4 --auto-reset
 ```
 
-### 5. クラウド LLM（Gemini / OpenAI / Claude）で対戦
+### 6. クラウド LLM（Gemini / OpenAI / Claude）で対戦
 環境変数に各 API キーを設定してから実行します。
 ```powershell
 # 例: Gemini vs Bot
@@ -135,13 +151,13 @@ $env:ANTHROPIC_API_KEY="YOUR_KEY"
 Start-Process .\tank.exe -ArgumentList "--ai-battle --fighters 2"; python ai_bridge.py --p0 openai --p1 claude --step-sync --auto-reset
 ```
 
-### 6. リプレイ再生
+### 7. リプレイ再生
 ```powershell
 .\tank.exe --replay replays\latest.trp
 ```
 ※ゲーム中に `P` キーを押すことでも直近のリプレイ（または `replays/latest.trp`）を再生できます。
 
-### 7. `ai_bridge.py` 主なオプション
+### 8. `ai_bridge.py` 主なオプション
 | オプション | デフォルト | 説明 |
 |---|---|---|
 | `--p0`〜`--p3` | `none` | 各戦車スロットの制御（`none` / `bot` / `gemini` / `openai` / `claude` / `local`） |
@@ -168,7 +184,7 @@ Start-Process .\tank.exe -ArgumentList "--ai-battle --fighters 2"; python ai_bri
 | 左クリック | 砲弾発射 |
 | `Space` / 右クリック | ボム（地雷）設置 |
 | `C` | 操縦モード切替（`TANK` 戦車操縦 / `8-DIR` 画面方向移動） |
-| `Tab` | ゲームモード切替（`Normal` → `AI vs CPU` → `AI vs AI`） |
+| `Tab` | ゲームモード切替（`Normal` → `Human vs AI` → `AI vs CPU` → `AI vs AI`） |
 | `M` | 効果音・BGM ミュート切替 |
 | `R` | リトライ（ゲームオーバー時はステージ1からやり直し） |
 | `Enter` | 勝利時の次ステージ遷移 / 失敗時のリトライ |

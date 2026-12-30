@@ -87,7 +87,8 @@ enum class ControlType {
 enum class GameMode {
     Normal,
     AIVsCpu,
-    AIBattle
+    AIBattle,
+    HumanVsAI
 };
 
 enum class ControlMode {

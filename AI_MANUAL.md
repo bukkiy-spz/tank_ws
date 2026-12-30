@@ -113,8 +113,8 @@
 { "stage": 0, "mode": "ai_vs_cpu", "fighters": 2, "new_run": true }
 ```
 - `stage`: `0`〜`29`（全 30 ステージ、省略時は現在ステージ維持）
-- `mode`: `"normal"` / `"ai_vs_cpu"`（AI が色付き CPU 全9種と戦う）/ `"ai_battle"`（AI 同士対戦）
-- `fighters`: `ai_battle` 時の参戦数（`2`〜`4`）
+- `mode`: `"normal"` / `"human_vs_ai"`（人間 `id=0` と同一性能の AI `id=1..` が対戦）/ `"ai_vs_cpu"`（AI が色付き CPU 全9種と戦う）/ `"ai_battle"`（AI 同士対戦）
+- `fighters`: `ai_battle` / `human_vs_ai` 時の合計参戦数（`2`〜`4`）
 - `new_run`: `true` なら残機を `3` にリセットしてキャンペーン開始
 
 ### 3.4 キャンペーン残機システム（`normal` / `ai_vs_cpu`）
