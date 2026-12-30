@@ -24,7 +24,7 @@ public:
     bool StartReplayFromFile(const std::string& path);
     void SaveCurrentReplay(bool timestamped);
     void StartNewCampaign(int startStage = 0);
-    void LoadStage(int index);
+    void LoadStage(int index, bool preserveDefeatedEnemies = false);
     void Reset();
     void Update(float dt);
     void Draw() const;
@@ -53,6 +53,8 @@ private:
     ControlMode controlMode_ = ControlMode::Tank;
     int currentStageIndex_ = 0;
     int lives_ = kInitialLives;
+    // 同一ステージのリトライ時に撃破済みの CPU 敵スロットを保持するためのフラグ配列
+    std::vector<bool> defeatedEnemySlots_;
     std::array<bool, 30> milestoneAwarded_{};
     bool lastClearGrantedLife_ = false;
     bool campaignCleared_ = false;

@@ -404,6 +404,8 @@ struct Explosion {
 struct Tank {
     int id = 0;
     int specIndex = -1;
+    // ステージ初期配置の敵スロット番号（リトライ時の撃破済み管理用、デバッグ生成は -1）
+    int stageEnemySlot = -1;
     ControlType control = ControlType::Player;
     Vector2 pos = Vector2{0.0f, 0.0f};
     Vector2 prevPos = Vector2{0.0f, 0.0f};

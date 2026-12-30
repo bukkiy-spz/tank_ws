@@ -308,11 +308,19 @@ Tank TankGame::CreateExternalFighter(int slot, Vector2 pos) {
 }
 
 // ステージデータ（20x15）を解析して地形・プレイヤー・敵・外部AI戦車を配置。
-void TankGame::LoadStage(int index) {
+// preserveDefeatedEnemies が true のときは同一ステージで既に倒した CPU 敵を配置せず再開する。
+void TankGame::LoadStage(int index, bool preserveDefeatedEnemies) {
     if (kStageCount <= 0) {
         return;
     }
-    currentStageIndex_ = ((index % kStageCount) + kStageCount) % kStageCount;
+    const int normalizedIndex = ((index % kStageCount) + kStageCount) % kStageCount;
+    const bool keepDefeated = preserveDefeatedEnemies &&
+                              (normalizedIndex == currentStageIndex_) &&
+                              (gameMode_ != GameMode::AIBattle);
+    if (!keepDefeated) {
+        defeatedEnemySlots_.clear();
+    }
+    currentStageIndex_ = normalizedIndex;
     const StageDef& stage = kStages[static_cast<std::size_t>(currentStageIndex_)];
 
     obstacles_.clear();
@@ -332,6 +340,8 @@ void TankGame::LoadStage(int index) {
     recorder_.Clear();
     replaySavedForMatch_ = false;
 
+    int enemySlot = 0;
+    int skippedEnemies = 0;
     for (int row = 0; row < kGridRows; ++row) {
         const char* line = stage.rows[static_cast<std::size_t>(row)];
         for (int col = 0; col < kGridCols; ++col) {
@@ -375,12 +385,31 @@ void TankGame::LoadStage(int index) {
                     hero.turretColor = Color{36, 84, 150, 255};
                     hero.treadColor = Color{52, 56, 62, 255};
                     tanks_.push_back(hero);
-                } else if (ch >= '1' && ch <= '9') {
-                    tanks_.push_back(CreateEnemyFromSpec(ch - '1', center));
-                } else if (ch == 'E') {
-                    tanks_.push_back(CreateEnemyFromSpec(0, center));
+                } else if ((ch >= '1' && ch <= '9') || ch == 'E') {
+                    const int slot = enemySlot++;
+                    if (keepDefeated &&
+                        slot < static_cast<int>(defeatedEnemySlots_.size()) &&
+                        defeatedEnemySlots_[static_cast<std::size_t>(slot)]) {
+                        ++skippedEnemies;
+                        continue;
+                    }
+                    Tank enemy = CreateEnemyFromSpec((ch == 'E') ? 0 : (ch - '1'), center);
+                    enemy.stageEnemySlot = slot;
+                    tanks_.push_back(enemy);
                 }
             }
+        }
+    }
+
+    if (gameMode_ != GameMode::AIBattle) {
+        if (defeatedEnemySlots_.size() < static_cast<std::size_t>(enemySlot)) {
+            defeatedEnemySlots_.resize(static_cast<std::size_t>(enemySlot), false);
+        }
+        // 全敵撃破済みで敵0体開始になってしまう事態を防ぐための安全ガード
+        if (keepDefeated && enemySlot > 0 && CountAliveEnemies() == 0) {
+            defeatedEnemySlots_.clear();
+            LoadStage(currentStageIndex_, false);
+            return;
         }
     }
 
@@ -404,6 +433,9 @@ void TankGame::LoadStage(int index) {
         }
         statusToast_ = "AI BATTLE (" + std::to_string(aiFighters_) + " tanks) - Stage " +
                        std::to_string(currentStageIndex_ + 1);
+    } else if (keepDefeated && skippedEnemies > 0) {
+        statusToast_ = "Retry Stage " + std::to_string(currentStageIndex_ + 1) + ": " + stage.name +
+                       " (" + std::to_string(CountAliveEnemies()) + " left)";
     } else if (gameMode_ == GameMode::AIVsCpu) {
         statusToast_ = "AI vs CPU - Stage " + std::to_string(currentStageIndex_ + 1) + ": " + stage.name;
     } else {
@@ -503,10 +535,14 @@ void TankGame::ApplyApiCommands() {
             aiFighters_ = resetCmd.fighters;
         }
         const int targetStage = (resetCmd.stageIndex >= 0) ? resetCmd.stageIndex : currentStageIndex_;
+        const bool retryFromFail = (!resetCmd.newRun && !modeChanged &&
+                                    state_ == GameState::StageFailed &&
+                                    targetStage == currentStageIndex_ &&
+                                    gameMode_ != GameMode::AIBattle);
         if (resetCmd.newRun || modeChanged) {
             StartNewCampaign(targetStage);
         } else {
-            LoadStage(targetStage);
+            LoadStage(targetStage, retryFromFail);
         }
     }
 
@@ -646,6 +682,18 @@ void TankGame::StepSimulation(float dt) {
         std::remove_if(bombs_.begin(), bombs_.end(),
                        [](const Bomb& bomb) { return !bomb.active; }),
         bombs_.end());
+
+    // vs CPU モードでは、他に生存敵がいる限り撃破済みスロットを記録してリトライ時に復活させない。
+    if (gameMode_ != GameMode::AIBattle && CountAliveEnemies() > 0) {
+        for (const Tank& tank : tanks_) {
+            if (tank.control == ControlType::EnemyAI && !tank.alive && tank.stageEnemySlot >= 0) {
+                const std::size_t slot = static_cast<std::size_t>(tank.stageEnemySlot);
+                if (slot < defeatedEnemySlots_.size()) {
+                    defeatedEnemySlots_[slot] = true;
+                }
+            }
+        }
+    }
 
     if (gameMode_ == GameMode::AIBattle) {
         const int alive = CountAliveTanks();
@@ -787,6 +835,8 @@ void TankGame::Update(float dt) {
     if (IsKeyPressed(KEY_R)) {
         if (state_ == GameState::GameOver) {
             StartNewCampaign(0);
+        } else if (state_ == GameState::StageFailed && gameMode_ != GameMode::AIBattle) {
+            LoadStage(currentStageIndex_, true);
         } else {
             Reset();
         }
@@ -811,7 +861,7 @@ void TankGame::Update(float dt) {
             return;
         }
         if (state_ == GameState::StageFailed) {
-            Reset();
+            LoadStage(currentStageIndex_, gameMode_ != GameMode::AIBattle);
             return;
         }
         if (state_ == GameState::GameOver) {
@@ -1984,7 +2034,9 @@ void TankGame::DrawEndOverlay() const {
     } else if (state_ == GameState::StageFailed) {
         title = "TANK DESTROYED";
         titleColor = Color{255, 165, 85, 255};
-        subtitle = "Remaining Lives: " + std::to_string(lives_) + "   |   ENTER / R: Retry Stage";
+        subtitle = "Remaining Lives: " + std::to_string(lives_) +
+                   "  |  Enemies Left: " + std::to_string(CountAliveEnemies()) +
+                   "  |  ENTER / R: Retry";
     } else {
         title = "GAME OVER";
         titleColor = Color{255, 95, 90, 255};
