@@ -1,5 +1,7 @@
 # Tank Arena (C++17 / raylib)
 
+> A 2D top-down ricochet tank battle game in C++ & raylib featuring 9 AI archetypes, procedural audio synthesis, and LLM-powered tank battles.
+
 外部画像・音声ファイルを一切使わず、図形描画とプロシージャル波形合成だけで構成された見下ろし型2Dタンク対戦ゲームです。
 30ステージのキャンペーン（9種類の個性別CPU戦車）、リアルタイム6トラック BGM、ローカル HTTP/JSON API 経由の LLM / AI 対戦（`AI vs CPU` / `AI vs AI`）、および Step-Sync 録画・60FPS リプレイ機能を備えています。
 
@@ -44,6 +46,7 @@
 | [build.bat](build.bat) | Windows コマンドプロンプト / PowerShell 向けビルドスクリプト（推奨） |
 | [build.ps1](build.ps1) | PowerShell 用ビルドスクリプト（実行ポリシー許可時） |
 | [.gitignore](.gitignore) | ビルド成果物（`tank.exe`）や自動生成リプレイ（`replays/*.trp`）などの Git 除外設定 |
+| [LICENSE](LICENSE) | ライセンス表記 |
 
 ---
 
