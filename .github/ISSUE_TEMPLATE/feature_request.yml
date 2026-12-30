@@ -1,0 +1,42 @@
+name: "アイデア・新ステージ提案 / Feature & Stage Request"
+description: "新機能、新しい敵AIのアイデア、20x15のオリジナルステージ案などを提案します"
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        新しい機能やAIのアイデア、自作ステージ案など大歓迎です!
+
+  - type: dropdown
+    id: idea_type
+    attributes:
+      label: "提案のジャンル / Type"
+      options:
+        - "ゲーム機能・新ルール"
+        - "LLM連携・AI戦術モードの改善"
+        - "新しい敵タンクのアイデア"
+        - "オリジナルステージ案 (20x15 マップ)"
+        - "その他 / Other"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "提案内容 / Proposal"
+      description: "具体的なアイデアや、なぜ面白くなるかを教えてください。"
+    validations:
+      required: true
+
+  - type: textarea
+    id: stage_map
+    attributes:
+      label: "（任意）ステージマップ案 / Custom Stage Map (20x15)"
+      description: "ステージ案の場合は `#`(壁), `B`(壊せる壁), `O`(穴), `P`(自機), `1`〜`9`(敵), `.`(床) で貼り付けられます。"
+      render: text
+      placeholder: |
+        ####################
+        #..................#
+        #.P....#......1....#
+        ####################

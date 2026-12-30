@@ -1,0 +1,51 @@
+name: "🐛 バグ報告 / Bug Report"
+description: "ゲームの不具合やビルドエラー、LLM連携時の問題を報告します"
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        バグのご報告ありがとうございます！再現確認のため、わかる範囲で以下の項目をご記入ください。
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: "発生箇所 / Category"
+      options:
+        - "ゲームプレイ・物理判定・AI挙動 (tank.exe)"
+        - "LLM / AIブリッジ連携 (ai_bridge.py / HTTP API)"
+        - "音声・BGM合成 (audio)"
+        - "リプレイ録画・再生 (.trp)"
+        - "ビルド・コンパイル環境"
+        - "その他 / Other"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "不具合の内容 / What happened?"
+      description: "どのような問題が起きたか教えてください。"
+      placeholder: "例: ステージ12で緑タンクの弾が壁をすり抜けることがある"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: "再現手順・実行コマンド / Steps to Reproduce"
+      description: "起動オプションや操作手順があれば記載してください。"
+      placeholder: |
+        1. `.\tank.exe --ai-vs-cpu` と `python ai_bridge.py --p0 local` を起動
+        2. ステージ5でStep-Syncを有効にする
+        3. 〜のタイミングでクラッシュする
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: "実行環境 / Environment"
+      placeholder: |
+        - OS: Windows 11
+        - Compiler / Version: MinGW64 g++ 13.2.0 / Releases v1.0.0
+        - LLM Backend (該当する場合): LM Studio (Qwen / Gemma 等)
