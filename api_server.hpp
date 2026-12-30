@@ -55,6 +55,9 @@ struct ApiResetCmd {
     bool stepSync = false;
 };
 
+// Windows ウィンドウの IME を無効化して、GLFW キー入力の取りこぼし（VK_PROCESSKEY）を防ぐ。
+void DisableWindowIme(void* nativeWindowHandle);
+
 // バックグラウンドスレッドで HTTP 要求を受け付け、メインスレッドへ安全に受け渡すサーバー。
 class ApiServer {
 public:

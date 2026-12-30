@@ -62,6 +62,10 @@ TacticalStrategy ParseTacticalStrategy(const std::string& s) {
     return TacticalStrategy::Direct;
 }
 
+// 上部 HUD のクリック可能なステージ送りボタン領域
+constexpr Rectangle kPrevStageBtn = Rectangle{6.0f, 6.0f, 18.0f, 22.0f};
+constexpr Rectangle kNextStageBtn = Rectangle{26.0f, 6.0f, 18.0f, 22.0f};
+
 std::string MakeTimestampFilename() {
     const std::time_t now = std::time(nullptr);
     std::tm tmBuf{};
@@ -857,26 +861,45 @@ void TankGame::Update(float dt) {
             : ControlMode::Tank;
     }
 
-    if (IsKeyPressed(KEY_LEFT_BRACKET)) {
+    // 画面上部の < > ボタンクリックでステージを前後へ切替。
+    const Vector2 hudMouse = GetMousePosition();
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (CheckCollisionPointRec(hudMouse, kPrevStageBtn)) {
+            LoadStage(currentStageIndex_ - 1);
+            return;
+        }
+        if (CheckCollisionPointRec(hudMouse, kNextStageBtn)) {
+            LoadStage(currentStageIndex_ + 1);
+            return;
+        }
+    }
+
+    // どのキーボード配列（JIS / US / 60% / ノートPC）でも確実に動作するステージ切替キー。
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_COMMA) || IsKeyPressed(KEY_LEFT_BRACKET)) {
         LoadStage(currentStageIndex_ - 1);
         return;
     }
-    if (IsKeyPressed(KEY_RIGHT_BRACKET)) {
+    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_PERIOD) || IsKeyPressed(KEY_RIGHT_BRACKET)) {
         LoadStage(currentStageIndex_ + 1);
         return;
     }
-    if (IsKeyPressed(KEY_PAGE_UP)) {
+    if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_PAGE_UP)) {
         LoadStage(currentStageIndex_ - 5);
         return;
     }
-    if (IsKeyPressed(KEY_PAGE_DOWN)) {
+    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_PAGE_DOWN)) {
         LoadStage(currentStageIndex_ + 5);
         return;
     }
-    // F1-F6 jump to the start of each 5-stage world (Stages 1, 6, 11, 16, 21, 26).
+    const bool shiftHeld = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    const bool ctrlHeld = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+    const bool altHeld = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
+    const bool anyModHeld = shiftHeld || ctrlHeld || altHeld;
+    // F1-F6 または Shift+1-6 で各ワールド先頭（ステージ 1, 6, 11, 16, 21, 26）へジャンプ。
     for (int i = 0; i < 6; ++i) {
         const int target = i * 5;
-        if (target < kStageCount && IsKeyPressed(KEY_F1 + i)) {
+        if (target < kStageCount &&
+            (IsKeyPressed(KEY_F1 + i) || (shiftHeld && IsKeyPressed(KEY_ONE + i)))) {
             LoadStage(target);
             return;
         }
@@ -893,7 +916,8 @@ void TankGame::Update(float dt) {
         return;
     }
 
-    if (IsCampaignMode()) {
+    // 修飾キーなしでの数字キー 1-9 のみデバッグ敵スポーンを実行（Shift+1-6 と競合させない）。
+    if (IsCampaignMode() && !anyModHeld) {
         for (int i = 0; i < kEnemySpecCount; ++i) {
             if (IsKeyPressed(KEY_ONE + i)) {
                 DebugSpawnEnemy(i);
@@ -1205,9 +1229,12 @@ void TankGame::UpdateExternalAITank(Tank& tank, float dt) {
 
 // プレイヤー戦車の更新（TANK 操縦 / 8-DIR 画面方向移動・マウス照準・発射・地雷設置）。
 void TankGame::UpdatePlayerTank(Tank& tank, float dt) {
+    const Vector2 mousePos = GetMousePosition();
+    const bool overTopHud = (mousePos.y < 34.0f);
+    const bool firePressed = !overTopHud && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     const bool humanInput =
         IsKeyDown(KEY_W) || IsKeyDown(KEY_A) || IsKeyDown(KEY_S) || IsKeyDown(KEY_D) ||
-        IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) ||
+        firePressed || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) ||
         IsKeyPressed(KEY_SPACE);
 
     if (humanInput) {
@@ -1269,10 +1296,9 @@ void TankGame::UpdatePlayerTank(Tank& tank, float dt) {
         }
     }
 
-    const Vector2 mousePos = GetMousePosition();
     tank.turretAngle = std::atan2(mousePos.y - tank.pos.y, mousePos.x - tank.pos.x);
 
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    if (firePressed) {
         if (TryFireBullet(tank)) {
             tank.fireCooldown = tank.fireInterval;
         }
@@ -2001,9 +2027,21 @@ void TankGame::DrawHud() const {
     DrawRectangle(0, 0, kScreenWidth, 34, Color{24, 22, 20, 185});
     DrawRectangle(0, kScreenHeight - 30, kScreenWidth, 30, Color{24, 22, 20, 185});
 
+    // クリック可能なステージ切替ボタン（< / >）を左上に描画。
+    const Vector2 mouse = GetMousePosition();
+    const bool prevHover = CheckCollisionPointRec(mouse, kPrevStageBtn);
+    const bool nextHover = CheckCollisionPointRec(mouse, kNextStageBtn);
+    DrawRectangleRec(kPrevStageBtn, prevHover ? Color{78, 72, 62, 235} : Color{48, 44, 38, 220});
+    DrawRectangleLinesEx(kPrevStageBtn, 1.0f, prevHover ? GOLD : Color{120, 112, 98, 200});
+    DrawText("<", static_cast<int>(kPrevStageBtn.x) + 6, static_cast<int>(kPrevStageBtn.y) + 5, 13, prevHover ? GOLD : RAYWHITE);
+    DrawRectangleRec(kNextStageBtn, nextHover ? Color{78, 72, 62, 235} : Color{48, 44, 38, 220});
+    DrawRectangleLinesEx(kNextStageBtn, 1.0f, nextHover ? GOLD : Color{120, 112, 98, 200});
+    DrawText(">", static_cast<int>(kNextStageBtn.x) + 6, static_cast<int>(kNextStageBtn.y) + 5, 13, nextHover ? GOLD : RAYWHITE);
+
     const std::string stageText = "[" + std::to_string(currentStageIndex_ + 1) + "/" +
                                   std::to_string(kStageCount) + "] " + stage.name;
-    DrawText(stageText.c_str(), 10, 10, 14, GOLD);
+    // 最長ステージ名（25文字）でも x=216 の表示と重ならないサイズ（12px, width<=162）で描画。
+    DrawText(stageText.c_str(), 48, 11, 12, GOLD);
 
     if (gameMode_ == GameMode::AIBattle) {
         const std::string aliveText = "AI BATTLE  ALIVE:" + std::to_string(CountAliveTanks());
@@ -2067,11 +2105,11 @@ void TankGame::DrawHud() const {
     DrawText(sfxText.c_str(), kScreenWidth - sfxW - 10, 10, 14, audio_.IsMuted() ? Color{255, 150, 140, 255} : RAYWHITE);
 
     const char* hint = (gameMode_ == GameMode::AIBattle)
-        ? "AI vs AI | Tab:Mode | F8:StepSync | P:Replay | F10:Save | [/]:Stage | M:Mute"
+        ? "AI vs AI | Tab:Mode | F8:StepSync | P:Replay | F10:Save | Arrows:Stage | M:Mute"
         : ((gameMode_ == GameMode::HumanVsAI)
-               ? "Human vs AI | WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode R:Rematch [/]:Stage"
+               ? "Human vs AI | WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode R:Rematch Arrows:Stage"
                : ((gameMode_ == GameMode::AIVsCpu)
-                      ? "AI vs CPU | Tab:Mode | F8:StepSync | P:Replay | 1-9:Spawn | [/]:Stage | M:Mute"
+                      ? "AI vs CPU | Tab:Mode | F8:StepSync | P:Replay | 1-9:Spawn | Arrows:Stage | M:Mute"
                       : "WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode F8:StepSync P:Replay M:Mute"));
     const int hintWidth = MeasureText(hint, 13);
     DrawText(hint, (kScreenWidth - hintWidth) / 2, kScreenHeight - 21, 13, Color{230, 230, 230, 255});

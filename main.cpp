@@ -40,6 +40,7 @@ int main(int argc, char* argv[]) {
 
     // raylib ウィンドウと音響システムを初期化し、起動オプションを反映。
     InitWindow(kScreenWidth, kScreenHeight, "Tank Arena - Raylib");
+    DisableWindowIme(GetWindowHandle());
     SetTargetFPS(kTargetFps);
 
     TankGame game;

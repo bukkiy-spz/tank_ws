@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 
 namespace {
@@ -472,4 +473,23 @@ void ApiServer::HandleClient(std::uintptr_t clientSocket) {
     }
 
     SendAll(sock, BuildHttpResponse(404, "Not Found", "{\"error\":\"not_found\"}"));
+}
+
+void DisableWindowIme(void* nativeWindowHandle) {
+    if (nativeWindowHandle == nullptr) {
+        return;
+    }
+    HMODULE imm32 = LoadLibraryA("imm32.dll");
+    if (imm32 == nullptr) {
+        return;
+    }
+    using ImmAssociateContextFn = void* (__stdcall *)(HWND, void*);
+    const FARPROC rawProc = GetProcAddress(imm32, "ImmAssociateContext");
+    if (rawProc != nullptr) {
+        ImmAssociateContextFn fn = nullptr;
+        static_assert(sizeof(fn) == sizeof(rawProc), "Unexpected function pointer size");
+        std::memcpy(&fn, &rawProc, sizeof(fn));
+        fn(static_cast<HWND>(nativeWindowHandle), nullptr);
+    }
+    FreeLibrary(imm32);
 }
