@@ -21,8 +21,12 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout (SHA-256 repo compatible)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf repo
+          git clone --depth=1 --branch "${GITHUB_REF_NAME}" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" repo
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -30,7 +34,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: web
+          path: repo/web
 
       - name: Deploy to GitHub Pages
         id: deployment
