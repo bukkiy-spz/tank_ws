@@ -4,13 +4,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#ifndef __EMSCRIPTEN__
 #include <filesystem>
 #include <fstream>
+#endif
 #include <iomanip>
 #include <sstream>
 
 namespace {
 
+#ifndef __EMSCRIPTEN__
 constexpr std::uint32_t kReplayMagic = 0x50524B54u; // "TKRP" little-endian
 constexpr std::uint32_t kReplayVersion = 1u;
 
@@ -43,6 +46,7 @@ bool ReadString(std::istream& is, std::string& s) {
     }
     return true;
 }
+#endif // __EMSCRIPTEN__
 
 std::string FormatTime(float seconds) {
     const int total = std::max(0, static_cast<int>(seconds));
@@ -137,7 +141,12 @@ void ReplayData::PushFrame(ReplayFrame frame) {
     frames_.push_back(std::move(frame));
 }
 
-// 蓄積された全フレームを独自バイナリ形式（TKRP）でファイル保存。
+// 蓄積された全フレームを独自バイナリ形式（TKRP）でファイル保存（Web環境ではスキップ）。
+#ifdef __EMSCRIPTEN__
+bool ReplayData::SaveToFile(const std::string&) const {
+    return false;
+}
+#else
 bool ReplayData::SaveToFile(const std::string& path) const {
     if (frames_.empty()) {
         return false;
@@ -247,8 +256,14 @@ bool ReplayData::SaveToFile(const std::string& path) const {
 
     return ofs.good();
 }
+#endif
 
-// 保存済み .trp ファイルからフレーム列と効果音フラグを復元。
+// 保存済み .trp ファイルからフレーム列と効果音フラグを復元（Web環境ではスキップ）。
+#ifdef __EMSCRIPTEN__
+bool ReplayData::LoadFromFile(const std::string&) {
+    return false;
+}
+#else
 bool ReplayData::LoadFromFile(const std::string& path) {
     std::ifstream ifs(path, std::ios::binary);
     if (!ifs.is_open()) {
@@ -379,6 +394,7 @@ bool ReplayData::LoadFromFile(const std::string& path) {
     frames_ = std::move(loaded);
     return true;
 }
+#endif
 
 void ReplayPlayer::Load(const ReplayData& data, const std::string& sourceLabel) {
     data_ = data;

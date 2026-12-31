@@ -9,6 +9,28 @@
 #include <iostream>
 #include <string>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+
+namespace {
+
+TankGame* g_webGame = nullptr;
+
+void WebMainLoop() {
+    if (g_webGame == nullptr) {
+        return;
+    }
+    const float dt = ClampFloat(GetFrameTime(), 0.0f, 0.05f);
+    g_webGame->Update(dt);
+
+    BeginDrawing();
+    g_webGame->Draw();
+    EndDrawing();
+}
+
+} // namespace
+#endif
+
 int main(int argc, char* argv[]) {
     int apiPort = 8765;
     GameMode startMode = GameMode::Normal;
@@ -46,11 +68,15 @@ int main(int argc, char* argv[]) {
 
     // raylib ウィンドウと音響システムを初期化し、起動オプションを反映。
     InitWindow(kScreenWidth, kScreenHeight, "Tank Arena - Raylib");
+#ifndef __EMSCRIPTEN__
     DisableWindowIme(GetWindowHandle());
     SetTargetFPS(kTargetFps);
+#endif
 
     TankGame game;
+#ifndef __EMSCRIPTEN__
     game.InitAudio();
+#endif
     if (startMode != GameMode::Normal) {
         game.SetGameMode(startMode, fighters);
     }
@@ -67,6 +93,12 @@ int main(int argc, char* argv[]) {
             std::cerr << "[REPLAY] Failed to load " << replayPath << std::endl;
         }
     }
+#ifdef __EMSCRIPTEN__
+    (void)apiPort;
+    g_webGame = &game;
+    emscripten_set_main_loop(WebMainLoop, 0, 1);
+    g_webGame = nullptr;
+#else
     if (game.StartApi(apiPort)) {
         std::cout << "[API] Listening on http://127.0.0.1:" << apiPort << std::endl;
     } else {
@@ -82,6 +114,7 @@ int main(int argc, char* argv[]) {
         game.Draw();
         EndDrawing();
     }
+#endif
 
     game.Shutdown();
     CloseWindow();

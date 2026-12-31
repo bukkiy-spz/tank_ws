@@ -77,7 +77,33 @@ private:
     bool replaySavedForMatch_ = false;
     std::string lastReplayPath_;
 
+    // タッチ操作（スマホ・タブレット向けバーチャルパッド）用状態
+    struct TouchPointSnap {
+        int id = -1;
+        Vector2 pos = Vector2{0.0f, 0.0f};
+    };
+    bool touchControlsActive_ = false;
+    std::vector<TouchPointSnap> prevTouches_;
+    int moveTouchId_ = -1;
+    Vector2 moveOrigin_ = Vector2{112.0f, 476.0f};
+    Vector2 moveCurrent_ = Vector2{112.0f, 476.0f};
+    Vector2 touchMoveVec_ = Vector2{0.0f, 0.0f};
+    int aimTouchId_ = -1;
+    Vector2 aimOrigin_ = Vector2{636.0f, 476.0f};
+    Vector2 aimCurrent_ = Vector2{636.0f, 476.0f};
+    bool touchAimActive_ = false;
+    float touchAimAngle_ = 0.0f;
+    bool touchFireQueued_ = false;
+    int mineTouchId_ = -1;
+    bool touchMineQueued_ = false;
+    float touchMineFlash_ = 0.0f;
+
     bool IsCampaignMode() const;
+    void CycleGameMode();
+    void TriggerRetryAction();
+    void TriggerContinueAction();
+    void UpdateTouchControls(float dt);
+    void DrawTouchControls() const;
     const Tank* FindPlayerTank() const;
     Tank* FindTankById(int id);
     int CountAliveTanks() const;

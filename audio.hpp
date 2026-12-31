@@ -35,6 +35,7 @@ public:
     SoundSystem& operator=(const SoundSystem&) = delete;
 
     void Init();
+    void EnsureUnlocked();
     void Shutdown();
 
     void Play(SoundId id);

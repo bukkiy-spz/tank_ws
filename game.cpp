@@ -62,10 +62,21 @@ TacticalStrategy ParseTacticalStrategy(const std::string& s) {
     return TacticalStrategy::Direct;
 }
 
-// 上部 HUD のクリック可能なステージ送りボタン領域
+// 上部 HUD のクリック/タップ可能なボタン領域
 constexpr Rectangle kPrevStageBtn = Rectangle{6.0f, 6.0f, 18.0f, 22.0f};
 constexpr Rectangle kNextStageBtn = Rectangle{26.0f, 6.0f, 18.0f, 22.0f};
+constexpr Rectangle kTopModeBtn = Rectangle{504.0f, 4.0f, 88.0f, 26.0f};
+constexpr Rectangle kTopRetryBtn = Rectangle{598.0f, 4.0f, 88.0f, 26.0f};
+constexpr Rectangle kTopMuteBtn = Rectangle{692.0f, 4.0f, 100.0f, 26.0f};
 
+// タッチ操作 UI の配置定数（800x600 仮想座標）
+constexpr float kTouchPadRadius = 56.0f;
+constexpr float kTouchDeadzone = 8.0f;
+constexpr Vector2 kMineBtnCenter = Vector2{734.0f, 512.0f};
+constexpr float kMineBtnRadius = 36.0f;
+constexpr float kMineBtnHitRadius = 46.0f;
+
+#ifndef __EMSCRIPTEN__
 std::string MakeTimestampFilename() {
     const std::time_t now = std::time(nullptr);
     std::tm tmBuf{};
@@ -76,6 +87,7 @@ std::string MakeTimestampFilename() {
         << ".trp";
     return oss.str();
 }
+#endif
 
 } // namespace
 
@@ -138,6 +150,12 @@ void TankGame::SaveCurrentReplay(bool timestamped) {
     if (recorder_.Empty()) {
         return;
     }
+#ifdef __EMSCRIPTEN__
+    if (timestamped) {
+        statusToast_ = "Replay ready in memory (Press P)";
+        statusToastTimer_ = 2.5f;
+    }
+#else
     const std::string latestPath = "replays/latest.trp";
     if (recorder_.SaveToFile(latestPath)) {
         lastReplayPath_ = latestPath;
@@ -150,6 +168,7 @@ void TankGame::SaveCurrentReplay(bool timestamped) {
         statusToast_ = "Replay saved: " + lastReplayPath_ + " (Press P)";
         statusToastTimer_ = 3.0f;
     }
+#endif
 }
 
 void TankGame::PlaySfx(SoundId id) {
@@ -846,11 +865,249 @@ void TankGame::StepSimulation(float dt) {
     }
 }
 
+void TankGame::CycleGameMode() {
+    GameMode nextMode = GameMode::Normal;
+#ifdef __EMSCRIPTEN__
+    // Web ビルドは外部HTTP APIを使わないため、単体で遊べる3モードを循環。
+    if (gameMode_ == GameMode::Normal) {
+        nextMode = GameMode::HumanVsAI;
+    } else if (gameMode_ == GameMode::HumanVsAI) {
+        nextMode = GameMode::SecretBoss;
+    } else {
+        nextMode = GameMode::Normal;
+    }
+#else
+    if (gameMode_ == GameMode::Normal) {
+        nextMode = GameMode::HumanVsAI;
+    } else if (gameMode_ == GameMode::HumanVsAI) {
+        nextMode = GameMode::SecretBoss;
+    } else if (gameMode_ == GameMode::SecretBoss) {
+        nextMode = GameMode::AIVsOmega;
+    } else if (gameMode_ == GameMode::AIVsOmega) {
+        nextMode = GameMode::AIVsCpu;
+    } else if (gameMode_ == GameMode::AIVsCpu) {
+        nextMode = GameMode::AIBattle;
+    } else {
+        nextMode = GameMode::Normal;
+    }
+#endif
+    SetGameMode(nextMode, aiFighters_);
+}
+
+void TankGame::TriggerRetryAction() {
+    if (state_ == GameState::GameOver) {
+        StartNewCampaign(0);
+    } else if (state_ == GameState::StageFailed && IsCampaignMode()) {
+        LoadStage(currentStageIndex_, true);
+    } else {
+        Reset();
+    }
+}
+
+void TankGame::TriggerContinueAction() {
+    if (state_ == GameState::Victory) {
+        if (campaignCleared_ && IsCampaignMode()) {
+            // 全30ステージクリア後の継続で裏ボス戦（OMEGA [RL]）へ挑戦
+            SetGameMode(GameMode::SecretBoss, 2);
+        } else {
+            LoadStage((currentStageIndex_ + 1) % kStageCount);
+        }
+        return;
+    }
+    if (state_ == GameState::StageFailed) {
+        LoadStage(currentStageIndex_, IsCampaignMode());
+        return;
+    }
+    if (state_ == GameState::GameOver) {
+        StartNewCampaign(0);
+    }
+}
+
+// マルチタッチ入力からバーチャルパッド（左移動・右照準/離し撃ち・右下地雷・上部ボタン）を更新。
+void TankGame::UpdateTouchControls(float dt) {
+    touchMineFlash_ = std::max(0.0f, touchMineFlash_ - dt);
+
+    const int rawCount = GetTouchPointCount();
+    const int count = std::min(rawCount, 10);
+    if (count > 0) {
+        touchControlsActive_ = true;
+    }
+    if (!touchControlsActive_) {
+        return;
+    }
+
+    std::vector<TouchPointSnap> curTouches;
+    curTouches.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        curTouches.push_back(TouchPointSnap{GetTouchPointId(i), GetTouchPosition(i)});
+    }
+
+    auto findPrev = [this](int id) -> const TouchPointSnap* {
+        for (const TouchPointSnap& tp : prevTouches_) {
+            if (tp.id == id) {
+                return &tp;
+            }
+        }
+        return nullptr;
+    };
+    auto findCur = [&curTouches](int id) -> const TouchPointSnap* {
+        for (const TouchPointSnap& tp : curTouches) {
+            if (tp.id == id) {
+                return &tp;
+            }
+        }
+        return nullptr;
+    };
+
+    const Tank* player = FindPlayerTank();
+
+    // 終了したタッチポイントを先に処理（右スティック離し時に発射）
+    if (moveTouchId_ >= 0 && findCur(moveTouchId_) == nullptr) {
+        moveTouchId_ = -1;
+        touchMoveVec_ = Vector2{0.0f, 0.0f};
+    }
+    if (aimTouchId_ >= 0 && findCur(aimTouchId_) == nullptr) {
+        if (!inReplayMode_ && state_ == GameState::Playing && player != nullptr && player->alive) {
+            touchFireQueued_ = true;
+        }
+        aimTouchId_ = -1;
+        touchAimActive_ = false;
+    }
+    if (mineTouchId_ >= 0 && findCur(mineTouchId_) == nullptr) {
+        mineTouchId_ = -1;
+    }
+
+    // 新規タッチと継続タッチを処理
+    for (const TouchPointSnap& tp : curTouches) {
+        const bool isNew = (findPrev(tp.id) == nullptr);
+        if (isNew) {
+            // 上部バーボタン（タッチしやすいよう y <= 40px まで許容）
+            if (tp.pos.y <= 40.0f) {
+                if (tp.pos.x < 25.0f) {
+                    LoadStage(currentStageIndex_ - 1);
+                    prevTouches_ = std::move(curTouches);
+                    return;
+                }
+                if (tp.pos.x < 48.0f) {
+                    LoadStage(currentStageIndex_ + 1);
+                    prevTouches_ = std::move(curTouches);
+                    return;
+                }
+                if (tp.pos.x >= 500.0f && tp.pos.x <= 594.0f) {
+                    if (inReplayMode_) {
+                        inReplayMode_ = false;
+                    } else {
+                        CycleGameMode();
+                    }
+                    prevTouches_ = std::move(curTouches);
+                    return;
+                }
+                if (tp.pos.x >= 595.0f && tp.pos.x <= 689.0f) {
+                    if (inReplayMode_) {
+                        inReplayMode_ = false;
+                    } else {
+                        TriggerRetryAction();
+                    }
+                    prevTouches_ = std::move(curTouches);
+                    return;
+                }
+                if (tp.pos.x >= 690.0f) {
+                    audio_.ToggleMute();
+                    statusToast_ = audio_.IsMuted() ? "SFX: MUTED" : "SFX: ON";
+                    statusToastTimer_ = 1.2f;
+                    continue;
+                }
+            }
+
+            if (inReplayMode_) {
+                replayPlayer_.TogglePause();
+                continue;
+            }
+
+            if (state_ != GameState::Playing) {
+                if (tp.pos.y > 40.0f) {
+                    TriggerContinueAction();
+                    prevTouches_ = std::move(curTouches);
+                    return;
+                }
+                continue;
+            }
+
+            // 右下地雷ボタン判定
+            const float mdx = tp.pos.x - kMineBtnCenter.x;
+            const float mdy = tp.pos.y - kMineBtnCenter.y;
+            if (mdx * mdx + mdy * mdy <= kMineBtnHitRadius * kMineBtnHitRadius) {
+                mineTouchId_ = tp.id;
+                touchMineQueued_ = true;
+                touchMineFlash_ = 0.25f;
+                continue;
+            }
+
+            // 左半分ドラッグ = 移動バーチャルパッド
+            if (tp.pos.x < 400.0f && moveTouchId_ == -1) {
+                moveTouchId_ = tp.id;
+                moveOrigin_ = Vector2{
+                    ClampFloat(tp.pos.x, 72.0f, 340.0f),
+                    ClampFloat(tp.pos.y, 96.0f, 512.0f)
+                };
+                moveCurrent_ = tp.pos;
+            } else if (tp.pos.x >= 400.0f && aimTouchId_ == -1) {
+                // 右半分ドラッグ = 砲塔照準＆指を離した瞬間に発射
+                aimTouchId_ = tp.id;
+                aimOrigin_ = Vector2{
+                    ClampFloat(tp.pos.x, 450.0f, 690.0f),
+                    ClampFloat(tp.pos.y, 96.0f, 490.0f)
+                };
+                aimCurrent_ = tp.pos;
+                touchAimActive_ = true;
+                if (player != nullptr && player->alive) {
+                    touchAimAngle_ = std::atan2(tp.pos.y - player->pos.y, tp.pos.x - player->pos.x);
+                }
+            }
+        }
+
+        if (tp.id == moveTouchId_) {
+            moveCurrent_ = tp.pos;
+            const float dx = tp.pos.x - moveOrigin_.x;
+            const float dy = tp.pos.y - moveOrigin_.y;
+            const float dist = std::hypot(dx, dy);
+            if (dist < kTouchDeadzone) {
+                touchMoveVec_ = Vector2{0.0f, 0.0f};
+            } else {
+                const float norm = std::min(1.0f, dist / kTouchPadRadius);
+                touchMoveVec_ = Vector2{(dx / dist) * norm, (dy / dist) * norm};
+            }
+        } else if (tp.id == aimTouchId_) {
+            aimCurrent_ = tp.pos;
+            const float dx = tp.pos.x - aimOrigin_.x;
+            const float dy = tp.pos.y - aimOrigin_.y;
+            const float dist = std::hypot(dx, dy);
+            if (dist >= 10.0f) {
+                touchAimAngle_ = std::atan2(dy, dx);
+            } else if (player != nullptr && player->alive) {
+                touchAimAngle_ = std::atan2(tp.pos.y - player->pos.y, tp.pos.x - player->pos.x);
+            }
+        }
+    }
+
+    prevTouches_ = std::move(curTouches);
+}
+
 // 入力処理（モード切替・ステージ遷移・デバッグスポーン・ミュート等）と Step-Sync 進行制御。
 void TankGame::Update(float dt) {
     if (statusToastTimer_ > 0.0f) {
         statusToastTimer_ = std::max(0.0f, statusToastTimer_ - dt);
     }
+
+    // Web 環境などでの最初のクリック・タッチ・キー入力でオーディオを確実に有効化。
+    if (GetTouchPointCount() > 0 ||
+        IsMouseButtonPressed(MOUSE_BUTTON_LEFT) ||
+        IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) ||
+        GetKeyPressed() != 0) {
+        audio_.EnsureUnlocked();
+    }
+
+    UpdateTouchControls(dt);
 
     if (inReplayMode_) {
         if (IsKeyPressed(KEY_P) || IsKeyPressed(KEY_ESCAPE)) {
@@ -884,9 +1141,14 @@ void TankGame::Update(float dt) {
             inReplayMode_ = true;
             return;
         }
+#ifdef __EMSCRIPTEN__
+        statusToast_ = "No replay recorded yet";
+        statusToastTimer_ = 1.8f;
+#else
         if (StartReplayFromFile("replays/latest.trp")) {
             return;
         }
+#endif
     }
 
     if (IsKeyPressed(KEY_F9)) {
@@ -896,21 +1158,7 @@ void TankGame::Update(float dt) {
     }
 
     if (IsKeyPressed(KEY_TAB)) {
-        GameMode nextMode = GameMode::Normal;
-        if (gameMode_ == GameMode::Normal) {
-            nextMode = GameMode::HumanVsAI;
-        } else if (gameMode_ == GameMode::HumanVsAI) {
-            nextMode = GameMode::SecretBoss;
-        } else if (gameMode_ == GameMode::SecretBoss) {
-            nextMode = GameMode::AIVsOmega;
-        } else if (gameMode_ == GameMode::AIVsOmega) {
-            nextMode = GameMode::AIVsCpu;
-        } else if (gameMode_ == GameMode::AIVsCpu) {
-            nextMode = GameMode::AIBattle;
-        } else {
-            nextMode = GameMode::Normal;
-        }
-        SetGameMode(nextMode, aiFighters_);
+        CycleGameMode();
         return;
     }
 
@@ -920,9 +1168,15 @@ void TankGame::Update(float dt) {
             : ControlMode::Tank;
     }
 
-    // 画面上部の < > ボタンクリックでステージを前後へ切替。
+    // 画面上部ボタンのマウスクリック（タッチ操作中は UpdateTouchControls で一元処理）
+#ifdef __EMSCRIPTEN__
+    constexpr bool kAlwaysShowTopButtons = true;
+#else
+    constexpr bool kAlwaysShowTopButtons = false;
+#endif
+    const bool showTopButtons = touchControlsActive_ || kAlwaysShowTopButtons;
     const Vector2 hudMouse = GetMousePosition();
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    if (!touchControlsActive_ && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         if (CheckCollisionPointRec(hudMouse, kPrevStageBtn)) {
             LoadStage(currentStageIndex_ - 1);
             return;
@@ -930,6 +1184,22 @@ void TankGame::Update(float dt) {
         if (CheckCollisionPointRec(hudMouse, kNextStageBtn)) {
             LoadStage(currentStageIndex_ + 1);
             return;
+        }
+        if (showTopButtons) {
+            if (CheckCollisionPointRec(hudMouse, kTopModeBtn)) {
+                CycleGameMode();
+                return;
+            }
+            if (CheckCollisionPointRec(hudMouse, kTopRetryBtn)) {
+                TriggerRetryAction();
+                return;
+            }
+            if (CheckCollisionPointRec(hudMouse, kTopMuteBtn)) {
+                audio_.ToggleMute();
+                statusToast_ = audio_.IsMuted() ? "SFX: MUTED" : "SFX: ON";
+                statusToastTimer_ = 1.2f;
+                return;
+            }
         }
     }
 
@@ -965,13 +1235,7 @@ void TankGame::Update(float dt) {
     }
 
     if (IsKeyPressed(KEY_R)) {
-        if (state_ == GameState::GameOver) {
-            StartNewCampaign(0);
-        } else if (state_ == GameState::StageFailed && IsCampaignMode()) {
-            LoadStage(currentStageIndex_, true);
-        } else {
-            Reset();
-        }
+        TriggerRetryAction();
         return;
     }
 
@@ -985,23 +1249,8 @@ void TankGame::Update(float dt) {
     }
 
     if (IsKeyPressed(KEY_ENTER)) {
-        if (state_ == GameState::Victory) {
-            if (campaignCleared_ && IsCampaignMode()) {
-                // 全30ステージクリア後の Enter で裏ボス戦（OMEGA [RL]）へ挑戦
-                SetGameMode(GameMode::SecretBoss, 2);
-            } else {
-                LoadStage((currentStageIndex_ + 1) % kStageCount);
-            }
-            return;
-        }
-        if (state_ == GameState::StageFailed) {
-            LoadStage(currentStageIndex_, IsCampaignMode());
-            return;
-        }
-        if (state_ == GameState::GameOver) {
-            StartNewCampaign(0);
-            return;
-        }
+        TriggerContinueAction();
+        return;
     }
 
     UpdateInteractiveBgm();
@@ -1092,6 +1341,7 @@ void TankGame::Draw() const {
     }
 
     DrawCrosshair();
+    DrawTouchControls();
     DrawHud();
 
     if (state_ != GameState::Playing) {
@@ -1410,15 +1660,16 @@ void TankGame::UpdateRlBossTank(Tank& tank, float dt) {
     }
 }
 
-// プレイヤー戦車の更新（TANK 操縦 / 8-DIR 画面方向移動・マウス照準・発射・地雷設置）。
+// プレイヤー戦車の更新（TANK 操縦 / 8-DIR 画面方向移動・マウス照準・タッチ操作・発射・地雷設置）。
 void TankGame::UpdatePlayerTank(Tank& tank, float dt) {
     const Vector2 mousePos = GetMousePosition();
     const bool overTopHud = (mousePos.y < 34.0f);
-    const bool firePressed = !overTopHud && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-    const bool humanInput =
-        IsKeyDown(KEY_W) || IsKeyDown(KEY_A) || IsKeyDown(KEY_S) || IsKeyDown(KEY_D) ||
-        firePressed || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) ||
-        IsKeyPressed(KEY_SPACE);
+    const bool firePressed = !touchControlsActive_ && !overTopHud && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    const bool minePressed = IsKeyPressed(KEY_SPACE) || (!touchControlsActive_ && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT));
+    const bool keyMoveInput = IsKeyDown(KEY_W) || IsKeyDown(KEY_A) || IsKeyDown(KEY_S) || IsKeyDown(KEY_D);
+    const bool touchInput = touchControlsActive_ &&
+                            (moveTouchId_ >= 0 || touchAimActive_ || touchFireQueued_ || touchMineQueued_);
+    const bool humanInput = keyMoveInput || firePressed || minePressed || touchInput;
 
     if (humanInput) {
         tank.extActionTimer = 0.0f;
@@ -1429,7 +1680,20 @@ void TankGame::UpdatePlayerTank(Tank& tank, float dt) {
         return;
     }
 
-    if (controlMode_ == ControlMode::Tank) {
+    if (touchControlsActive_ && !keyMoveInput &&
+        (std::fabs(touchMoveVec_.x) > 0.01f || std::fabs(touchMoveVec_.y) > 0.01f)) {
+        const float targetAngle = std::atan2(touchMoveVec_.y, touchMoveVec_.x);
+        const float diff = NormalizeAngle(targetAngle - tank.bodyAngle);
+        const float maxStep = kDirectionalTurnSpeed * dt;
+        tank.bodyAngle = NormalizeAngle(tank.bodyAngle + ClampFloat(diff, -maxStep, maxStep));
+
+        const float newDiff = NormalizeAngle(targetAngle - tank.bodyAngle);
+        const float alignment = std::max(0.0f, std::cos(newDiff));
+        const float magnitude = std::min(1.0f, std::hypot(touchMoveVec_.x, touchMoveVec_.y));
+        const Vector2 forward = AngleToDir(tank.bodyAngle);
+        tank.pos.x += forward.x * tank.moveSpeed * alignment * magnitude * dt;
+        tank.pos.y += forward.y * tank.moveSpeed * alignment * magnitude * dt;
+    } else if (controlMode_ == ControlMode::Tank) {
         if (IsKeyDown(KEY_A)) {
             tank.bodyAngle = NormalizeAngle(tank.bodyAngle - tank.turnSpeed * dt);
         }
@@ -1479,15 +1743,31 @@ void TankGame::UpdatePlayerTank(Tank& tank, float dt) {
         }
     }
 
-    tank.turretAngle = std::atan2(mousePos.y - tank.pos.y, mousePos.x - tank.pos.x);
-
-    if (firePressed) {
-        if (TryFireBullet(tank)) {
-            tank.fireCooldown = tank.fireInterval;
+    if (touchControlsActive_) {
+        if (touchAimActive_) {
+            tank.turretAngle = touchAimAngle_;
+        }
+        if (touchFireQueued_) {
+            tank.turretAngle = touchAimAngle_;
+            if (TryFireBullet(tank)) {
+                tank.fireCooldown = tank.fireInterval;
+            }
+            touchFireQueued_ = false;
+        }
+        if (touchMineQueued_) {
+            TryPlaceBomb(tank);
+            touchMineQueued_ = false;
+        }
+    } else {
+        tank.turretAngle = std::atan2(mousePos.y - tank.pos.y, mousePos.x - tank.pos.x);
+        if (firePressed) {
+            if (TryFireBullet(tank)) {
+                tank.fireCooldown = tank.fireInterval;
+            }
         }
     }
 
-    if (IsKeyPressed(KEY_SPACE) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
+    if (minePressed) {
         TryPlaceBomb(tank);
     }
 }
@@ -2196,7 +2476,7 @@ std::string TankGame::BuildStateJson() const {
 }
 
 void TankGame::DrawCrosshair() const {
-    if (state_ != GameState::Playing ||
+    if (touchControlsActive_ || state_ != GameState::Playing ||
         (gameMode_ != GameMode::Normal && gameMode_ != GameMode::HumanVsAI && gameMode_ != GameMode::SecretBoss)) {
         return;
     }
@@ -2209,6 +2489,88 @@ void TankGame::DrawCrosshair() const {
     DrawLine(mx + 4, my, mx + 12, my, color);
     DrawLine(mx, my - 12, mx, my - 4, color);
     DrawLine(mx, my + 4, mx, my + 12, color);
+}
+
+// タッチ操作検知時に表示する半透明バーチャルパッド（左移動・右照準/発射・右下地雷）。
+void TankGame::DrawTouchControls() const {
+    if (!touchControlsActive_ || state_ != GameState::Playing) {
+        return;
+    }
+    if (gameMode_ != GameMode::Normal && gameMode_ != GameMode::HumanVsAI && gameMode_ != GameMode::SecretBoss) {
+        return;
+    }
+    const Tank* player = FindPlayerTank();
+    if (player == nullptr || !player->alive) {
+        return;
+    }
+
+    // 左スティック（移動）
+    const Vector2 mCenter = (moveTouchId_ >= 0) ? moveOrigin_ : Vector2{112.0f, 476.0f};
+    Vector2 mKnob = mCenter;
+    if (moveTouchId_ >= 0) {
+        const float dx = moveCurrent_.x - moveOrigin_.x;
+        const float dy = moveCurrent_.y - moveOrigin_.y;
+        const float dist = std::hypot(dx, dy);
+        if (dist > 0.1f) {
+            const float clamped = std::min(dist, kTouchPadRadius);
+            mKnob = Vector2{mCenter.x + (dx / dist) * clamped, mCenter.y + (dy / dist) * clamped};
+        }
+    }
+    const unsigned char mFillA = (moveTouchId_ >= 0) ? 110u : 62u;
+    const unsigned char mRimA = (moveTouchId_ >= 0) ? 185u : 105u;
+    const unsigned char mKnobA = (moveTouchId_ >= 0) ? 165u : 88u;
+    DrawCircleV(mCenter, kTouchPadRadius, Color{24, 30, 40, mFillA});
+    DrawCircleLines(static_cast<int>(mCenter.x), static_cast<int>(mCenter.y),
+                    kTouchPadRadius, Color{220, 235, 255, mRimA});
+    DrawCircleV(mKnob, 22.0f, Color{140, 200, 255, mKnobA});
+    const int moveW = MeasureText("MOVE", 11);
+    DrawText("MOVE", static_cast<int>(mCenter.x) - moveW / 2, static_cast<int>(mCenter.y - kTouchPadRadius) - 16,
+             11, Color{230, 240, 255, 165});
+
+    // 右スティック（砲塔照準＆指を離して発射）
+    const Vector2 aCenter = (aimTouchId_ >= 0) ? aimOrigin_ : Vector2{616.0f, 476.0f};
+    Vector2 aKnob = aCenter;
+    if (aimTouchId_ >= 0) {
+        const float dx = aimCurrent_.x - aimOrigin_.x;
+        const float dy = aimCurrent_.y - aimOrigin_.y;
+        const float dist = std::hypot(dx, dy);
+        if (dist > 0.1f) {
+            const float clamped = std::min(dist, kTouchPadRadius);
+            aKnob = Vector2{aCenter.x + (dx / dist) * clamped, aCenter.y + (dy / dist) * clamped};
+        }
+        // ドラッグ中は自機から照準方向へ薄いガイド線を表示
+        const Vector2 dir = AngleToDir(touchAimAngle_);
+        for (int s = 1; s <= 7; ++s) {
+            const float d0 = 24.0f + static_cast<float>(s - 1) * 26.0f;
+            const float d1 = d0 + 14.0f;
+            DrawLineEx(Vector2{player->pos.x + dir.x * d0, player->pos.y + dir.y * d0},
+                       Vector2{player->pos.x + dir.x * d1, player->pos.y + dir.y * d1},
+                       2.0f, Color{255, 165, 100, 145});
+        }
+    }
+    const unsigned char aFillA = (aimTouchId_ >= 0) ? 115u : 62u;
+    const unsigned char aRimA = (aimTouchId_ >= 0) ? 195u : 105u;
+    const unsigned char aKnobA = (aimTouchId_ >= 0) ? 175u : 88u;
+    DrawCircleV(aCenter, kTouchPadRadius, Color{42, 26, 26, aFillA});
+    DrawCircleLines(static_cast<int>(aCenter.x), static_cast<int>(aCenter.y),
+                    kTouchPadRadius, Color{255, 195, 150, aRimA});
+    DrawCircleV(aKnob, 22.0f, Color{255, 128, 96, aKnobA});
+    const int aimW = MeasureText("AIM/FIRE", 11);
+    DrawText("AIM/FIRE", static_cast<int>(aCenter.x) - aimW / 2, static_cast<int>(aCenter.y - kTouchPadRadius) - 16,
+             11, Color{255, 224, 200, 165});
+
+    // 右下地雷ボタン
+    const int bombsLeft = std::max(0, player->maxBombs - CountActiveBombs(player->id));
+    const bool ready = (bombsLeft > 0);
+    const Color fillCol = (touchMineFlash_ > 0.0f)
+        ? Color{255, 220, 110, 195}
+        : (ready ? Color{36, 90, 138, 125} : Color{56, 56, 62, 78});
+    const Color rimCol = ready ? Color{140, 220, 255, 195} : Color{150, 150, 158, 110};
+    DrawCircleV(kMineBtnCenter, kMineBtnRadius, fillCol);
+    DrawCircleLines(static_cast<int>(kMineBtnCenter.x), static_cast<int>(kMineBtnCenter.y), kMineBtnRadius, rimCol);
+    const int mineW = MeasureText("MINE", 12);
+    DrawText("MINE", static_cast<int>(kMineBtnCenter.x) - mineW / 2, static_cast<int>(kMineBtnCenter.y) - 6,
+             12, ready ? RAYWHITE : Color{190, 190, 196, 150});
 }
 
 // 画面上部・下部のステータス表示（ステージ・残機・弾数・ボム・モード・API・ミュート等）。
@@ -2321,31 +2683,62 @@ void TankGame::DrawHud() const {
                       : ((controlMode_ == ControlMode::Tank) ? "TANK[C]" : "8-DIR[C]")));
     DrawText(modeTag.c_str(), 398, 10, 14, Color{160, 235, 170, 255});
 
-    std::string apiText = "API:OFF";
-    if (apiServer_.IsRunning()) {
-        const int rx = apiServer_.ReceivedActionCount();
-        apiText = "API:" + std::to_string(apiServer_.Port());
-        if (rx > 0) {
-            apiText += " RX:" + std::to_string(rx);
+#ifdef __EMSCRIPTEN__
+    constexpr bool kAlwaysShowTopButtons = true;
+#else
+    constexpr bool kAlwaysShowTopButtons = false;
+#endif
+    const bool showTopButtons = touchControlsActive_ || kAlwaysShowTopButtons;
+    if (showTopButtons) {
+        auto drawTopBtn = [&mouse](const Rectangle& rect, const char* label, Color textColor, bool active) {
+            const bool hover = CheckCollisionPointRec(mouse, rect);
+            DrawRectangleRec(rect, active ? Color{76, 68, 52, 230}
+                                          : (hover ? Color{70, 76, 86, 235} : Color{44, 48, 56, 220}));
+            DrawRectangleLinesEx(rect, 1.0f, hover ? GOLD : Color{130, 138, 150, 210});
+            const int tw = MeasureText(label, 12);
+            DrawText(label,
+                     static_cast<int>(rect.x + (rect.width - static_cast<float>(tw)) * 0.5f),
+                     static_cast<int>(rect.y + 7.0f),
+                     12,
+                     hover ? GOLD : textColor);
+        };
+        const char* modeBtnLabel = (gameMode_ == GameMode::SecretBoss)
+            ? "MODE:RL"
+            : ((gameMode_ == GameMode::HumanVsAI) ? "MODE:PvAI" : "MODE:CPU");
+        drawTopBtn(kTopModeBtn, modeBtnLabel, Color{160, 235, 255, 255}, gameMode_ == GameMode::SecretBoss);
+        drawTopBtn(kTopRetryBtn, "RETRY", RAYWHITE, false);
+        drawTopBtn(kTopMuteBtn, audio_.IsMuted() ? "SFX:OFF" : "SFX:ON",
+                   audio_.IsMuted() ? Color{255, 150, 140, 255} : Color{140, 255, 175, 255},
+                   audio_.IsMuted());
+    } else {
+        std::string apiText = "API:OFF";
+        if (apiServer_.IsRunning()) {
+            const int rx = apiServer_.ReceivedActionCount();
+            apiText = "API:" + std::to_string(apiServer_.Port());
+            if (rx > 0) {
+                apiText += " RX:" + std::to_string(rx);
+            }
         }
+        DrawText(apiText.c_str(), 480, 10, 14, apiServer_.IsRunning() ? Color{140, 255, 175, 255} : GRAY);
+
+        const std::string sfxText = audio_.IsMuted() ? "SFX:OFF[M]" : "SFX:ON[M]";
+        const int sfxW = MeasureText(sfxText.c_str(), 14);
+        DrawText(sfxText.c_str(), kScreenWidth - sfxW - 10, 10, 14, audio_.IsMuted() ? Color{255, 150, 140, 255} : RAYWHITE);
     }
-    DrawText(apiText.c_str(), 480, 10, 14, apiServer_.IsRunning() ? Color{140, 255, 175, 255} : GRAY);
 
-    const std::string sfxText = audio_.IsMuted() ? "SFX:OFF[M]" : "SFX:ON[M]";
-    const int sfxW = MeasureText(sfxText.c_str(), 14);
-    DrawText(sfxText.c_str(), kScreenWidth - sfxW - 10, 10, 14, audio_.IsMuted() ? Color{255, 150, 140, 255} : RAYWHITE);
-
-    const char* hint = (gameMode_ == GameMode::AIBattle)
-        ? "AI vs AI | Tab:Mode | F8:StepSync | P:Replay | F10:Save | Arrows:Stage | M:Mute"
-        : ((gameMode_ == GameMode::AIVsOmega)
-               ? "AI vs OMEGA [RL] | Tab:Mode | F8:StepSync | P:Replay | F9:ReloadRL | Arrows:Stage | M:Mute"
-               : ((gameMode_ == GameMode::SecretBoss)
-                      ? "SECRET BOSS [SAME SPECS] | WASD:Move LClick:Fire Space:Bomb C:Ctrl R:Rematch F9:ReloadRL"
-                      : ((gameMode_ == GameMode::HumanVsAI)
-                             ? "Human vs AI | WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode R:Rematch Arrows:Stage"
-                             : ((gameMode_ == GameMode::AIVsCpu)
-                                    ? "AI vs CPU | Tab:Mode | F8:StepSync | P:Replay | 1-9:Spawn | Arrows:Stage | M:Mute"
-                                    : "WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode F8:StepSync P:Replay M:Mute"))));
+    const char* hint = touchControlsActive_
+        ? "Left Drag: Move  |  Right Drag & Release: Aim & Fire  |  MINE: Bomb  |  Top: Stage / Mode / Retry / Mute"
+        : ((gameMode_ == GameMode::AIBattle)
+               ? "AI vs AI | Tab:Mode | F8:StepSync | P:Replay | F10:Save | Arrows:Stage | M:Mute"
+               : ((gameMode_ == GameMode::AIVsOmega)
+                      ? "AI vs OMEGA [RL] | Tab:Mode | F8:StepSync | P:Replay | F9:ReloadRL | Arrows:Stage | M:Mute"
+                      : ((gameMode_ == GameMode::SecretBoss)
+                             ? "SECRET BOSS [SAME SPECS] | WASD:Move LClick:Fire Space:Bomb C:Ctrl R:Rematch F9:ReloadRL"
+                             : ((gameMode_ == GameMode::HumanVsAI)
+                                    ? "Human vs AI | WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode R:Rematch Arrows:Stage"
+                                    : ((gameMode_ == GameMode::AIVsCpu)
+                                           ? "AI vs CPU | Tab:Mode | F8:StepSync | P:Replay | 1-9:Spawn | Arrows:Stage | M:Mute"
+                                           : "WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode F8:StepSync P:Replay M:Mute")))));
     const int hintWidth = MeasureText(hint, 13);
     DrawText(hint, (kScreenWidth - hintWidth) / 2, kScreenHeight - 21, 13, Color{230, 230, 230, 255});
 
@@ -2436,6 +2829,19 @@ void TankGame::DrawEndOverlay() const {
         titleColor = Color{255, 95, 90, 255};
         subtitle = "Reached Stage " + std::to_string(currentStageIndex_ + 1) + "/" +
                    std::to_string(kStageCount) + "   |   ENTER / R: Restart Stage 1";
+    }
+
+    if (touchControlsActive_) {
+        if (state_ == GameState::Victory) {
+            subtitle = "TAP SCREEN: Next / Rematch  |  Top MODE: Switch Mode";
+        } else if (state_ == GameState::StageFailed) {
+            subtitle = "Lives: " + std::to_string(lives_) +
+                       "  |  Enemies Left: " + std::to_string(CountAliveEnemies()) +
+                       "  |  TAP SCREEN: Retry";
+        } else {
+            subtitle = "Reached Stage " + std::to_string(currentStageIndex_ + 1) + "/" +
+                       std::to_string(kStageCount) + "  |  TAP SCREEN: Restart Stage 1";
+        }
     }
 
     const int titleSize = 46;

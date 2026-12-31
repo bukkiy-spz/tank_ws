@@ -77,6 +77,7 @@ public:
 
     bool HasData() const { return !data_.Empty(); }
     bool IsPaused() const { return paused_; }
+    void TogglePause() { paused_ = !paused_; }
     float Speed() const { return speed_; }
 
 private:

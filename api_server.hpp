@@ -4,9 +4,13 @@
 
 #include <atomic>
 #include <cstdint>
+#ifndef __EMSCRIPTEN__
 #include <mutex>
+#endif
 #include <string>
+#ifndef __EMSCRIPTEN__
 #include <thread>
+#endif
 #include <vector>
 
 // POST /action で受け取る戦車操作コマンド（直接指定と階層型戦術指定の両対応）。
@@ -85,6 +89,7 @@ private:
     std::atomic<int> rxActionCount_{0};
     std::atomic<int> lastError_{0};
     int port_ = 8765;
+#ifndef __EMSCRIPTEN__
     std::uintptr_t listenSocket_ = static_cast<std::uintptr_t>(~std::uintptr_t{0});
     bool wsaInitialized_ = false;
     std::thread serverThread_;
@@ -101,4 +106,5 @@ private:
     void ServerLoop();
     void HandleClient(std::uintptr_t clientSocket);
     std::string GetStateJson() const;
+#endif
 };

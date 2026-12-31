@@ -1,6 +1,33 @@
 // api_server.cpp: Winsock2 による軽量 HTTP/JSON API サーバー実装（外部AI連携用）。
 #include "api_server.hpp"
 
+#ifdef __EMSCRIPTEN__
+
+// Emscripten (Web) ビルド時は HTTP/Winsock2 サーバーおよび Win32 IME API を空スタブ化。
+ApiServer::~ApiServer() = default;
+
+bool ApiServer::Start(int) {
+    return false;
+}
+
+void ApiServer::Stop() {}
+
+void ApiServer::UpdateStateJson(std::string) {}
+
+void ApiServer::DrainActions(std::vector<ApiActionCmd>&) {}
+
+bool ApiServer::ConsumeReset(ApiResetCmd&) {
+    return false;
+}
+
+bool ApiServer::ConsumeStep(float&) {
+    return false;
+}
+
+void DisableWindowIme(void*) {}
+
+#else
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -497,3 +524,5 @@ void DisableWindowIme(void* nativeWindowHandle) {
     }
     FreeLibrary(imm32);
 }
+
+#endif // __EMSCRIPTEN__

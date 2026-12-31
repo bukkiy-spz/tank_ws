@@ -1,6 +1,10 @@
 // audio.cpp: プロシージャル効果音5種（44100Hz/16bit/モノラル）と BPM 136 6トラックリアルタイムBGM合成の実装。
 #include "audio.hpp"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -465,6 +469,27 @@ void SoundSystem::Init() {
     bgmStreamLoaded_ = true;
 
     initialized_ = true;
+}
+
+// 最初のユーザー操作時にオーディオデバイス・WebAudio AudioContext・BGMストリームを有効化。
+void SoundSystem::EnsureUnlocked() {
+#ifdef __EMSCRIPTEN__
+    EM_ASM({
+        if (window.__tankResumeAudio) {
+            window.__tankResumeAudio();
+        }
+    });
+    if (!initialized_) {
+        Init();
+    }
+    if (bgmStreamLoaded_ && !IsAudioStreamPlaying(bgmStream_)) {
+        PlayAudioStream(bgmStream_);
+    }
+#else
+    if (!initialized_) {
+        Init();
+    }
+#endif
 }
 
 // BGM ストリーム停止・解放 → エイリアス解放 → マスター解放 → デバイス終了の順で安全に破棄。

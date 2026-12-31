@@ -8,6 +8,8 @@ https://github.com/user-attachments/assets/6d363e9c-3642-4a90-80c3-c5a638a11a3d
 30ステージのキャンペーン（9種類の個性別CPU戦車）、リアルタイム6トラック BGM、ローカル HTTP/JSON API 経由の LLM / AI 対戦（`AI vs CPU` / `AI vs AI`）、および Step-Sync 録画・60FPS リプレイ機能を備えています。
 ※「はじめてのWii」のタンク！にインスパイアされた自作ゲームです。
 
+**ブラウザですぐ遊ぶ（PC / スマホ・タブレット対応）**: https://bukkiy-spz.github.io/tank_ws/
+
 ---
 
 ## 主な特徴
@@ -52,6 +54,8 @@ https://github.com/user-attachments/assets/6d363e9c-3642-4a90-80c3-c5a638a11a3d
 | [AI_MANUAL.md](AI_MANUAL.md) | LLM / 外部エージェント向けのルール・座標系・HTTP API 詳細マニュアル |
 | [build.bat](build.bat) | Windows コマンドプロンプト / PowerShell 向けビルドスクリプト（推奨） |
 | [build.ps1](build.ps1) | PowerShell 用ビルドスクリプト（実行ポリシー許可時） |
+| [build_web.bat](build_web.bat) | Emscripten（WebAssembly）ブラウザ版ビルドスクリプト |
+| [web/shell.html](web/shell.html) | WebAssembly 版 HTML シェル（スマホ対応・スクロール/ピンチズーム抑止・音声アンロック）と GitHub Pages 公開用 `web/` 一式 |
 | [.gitignore](.gitignore) | ビルド成果物（`tank.exe`）や自動生成リプレイ（`replays/*.trp`）などの Git 除外設定 |
 | [LICENSE](LICENSE) | ライセンス表記 |
 
@@ -75,6 +79,14 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```powershell
 g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -Werror -static-libgcc -static-libstdc++ main.cpp game.cpp ai.cpp audio.cpp api_server.cpp replay.cpp rl_policy.cpp -o tank.exe -isystem C:\raylib\raylib\src -LC:\raylib\raylib\src -lraylib -lopengl32 -lgdi32 -lwinmm -lws2_32 "-Wl,-Bstatic" -lwinpthread "-Wl,-Bdynamic"
 ```
+
+### WebAssembly（ブラウザ版）ビルド & ローカル確認
+前提: `C:\raylib\emsdk` と `C:\raylib\raylib\src\libraylib.web.a` が配置されていること。
+```powershell
+.\build_web.bat
+python -m http.server 8000 --directory web
+```
+`http://localhost:8000` をブラウザで開くと遊べます（`web/` 内の 4 ファイルは GitHub Pages で公開されています）。
 
 ---
 
