@@ -80,7 +80,13 @@ std::string MakeTimestampFilename() {
 } // namespace
 
 TankGame::TankGame() : rng_(std::random_device{}()) {
+    ReloadRlBossModel();
     LoadStage(0);
+}
+
+bool TankGame::ReloadRlBossModel() {
+    rlBossLoaded_ = rlBossNet_.LoadFromFile("models/rl_boss.bin");
+    return rlBossLoaded_;
 }
 
 void TankGame::InitAudio() {
@@ -417,7 +423,8 @@ void TankGame::LoadStage(int index, bool preserveDefeatedEnemies) {
         }
     }
 
-    if (gameMode_ == GameMode::AIBattle || gameMode_ == GameMode::HumanVsAI) {
+    if (gameMode_ == GameMode::AIBattle || gameMode_ == GameMode::HumanVsAI ||
+        gameMode_ == GameMode::SecretBoss || gameMode_ == GameMode::AIVsOmega) {
         const Vector2 corners[4] = {
             Vector2{100.0f, 300.0f},
             Vector2{700.0f, 300.0f},
@@ -430,10 +437,14 @@ void TankGame::LoadStage(int index, bool preserveDefeatedEnemies) {
             Vector2{100.0f, 500.0f},
             Vector2{700.0f, 100.0f}
         };
-        const Vector2* spawns = (aiFighters_ >= 3) ? fourCorners : corners;
-        for (int i = 0; i < aiFighters_; ++i) {
+        const bool isSecret = (gameMode_ == GameMode::SecretBoss);
+        const bool isAiVsOmega = (gameMode_ == GameMode::AIVsOmega);
+        const bool hasOmega = (isSecret || isAiVsOmega);
+        const int count = hasOmega ? 2 : aiFighters_;
+        const Vector2* spawns = (count >= 3) ? fourCorners : corners;
+        for (int i = 0; i < count; ++i) {
             const Vector2 pos = FindNearestOpenPos(spawns[i]);
-            if (gameMode_ == GameMode::HumanVsAI && i == 0) {
+            if ((gameMode_ == GameMode::HumanVsAI || isSecret) && i == 0) {
                 Tank hero;
                 hero.id = 0;
                 hero.specIndex = -1;
@@ -458,17 +469,48 @@ void TankGame::LoadStage(int index, bool preserveDefeatedEnemies) {
                 hero.treadColor = Color{52, 56, 62, 255};
                 tanks_.push_back(hero);
                 nextTankId_ = 1;
+            } else if (hasOmega && i == 1) {
+                // 裏ボス: 機体性能はプレイヤー・外部AIと完全同一、頭脳のみ深層強化学習モデル（OMEGA [RL]）
+                Tank boss = CreateExternalFighter(1, pos);
+                boss.id = 1;
+                boss.control = ControlType::RlBoss;
+                boss.isRlBoss = true;
+                boss.displayName = rlBossLoaded_ ? "OMEGA [RL]" : "OMEGA [AI]";
+                boss.bodyColor = Color{28, 16, 26, 255};
+                boss.turretColor = Color{186, 46, 78, 255};
+                boss.treadColor = Color{26, 24, 30, 255};
+                boss.extStrategy = TacticalStrategy::FlankAttack;
+                boss.extDodgeBullets = true;
+                boss.rlActionStep = 0;
+                boss.rlCachedActions[0] = 0;
+                boss.rlCachedActions[1] = 31;
+                boss.rlCachedActions[2] = 0;
+                boss.rlCachedActions[3] = 0;
+                tanks_.push_back(boss);
+                nextTankId_ = 2;
             } else {
                 Tank aiTank = CreateExternalFighter(i, pos);
                 if (gameMode_ == GameMode::HumanVsAI) {
                     aiTank.displayName = (aiFighters_ == 2) ? "AI" : ("AI-" + std::to_string(i));
                     aiTank.extStrategy = TacticalStrategy::FlankAttack;
                     aiTank.extDodgeBullets = true;
+                } else if (isAiVsOmega && i == 0) {
+                    aiTank.id = 0;
+                    aiTank.displayName = "AI-1";
+                    nextTankId_ = 1;
                 }
                 tanks_.push_back(aiTank);
             }
         }
-        if (gameMode_ == GameMode::HumanVsAI) {
+        if (isAiVsOmega) {
+            statusToast_ = rlBossLoaded_
+                ? ("AI vs OMEGA [RL] (SAME SPECS) - Stage " + std::to_string(currentStageIndex_ + 1))
+                : ("AI vs OMEGA [fallback AI: models/rl_boss.bin not found]");
+        } else if (isSecret) {
+            statusToast_ = rlBossLoaded_
+                ? ("SECRET BOSS: OMEGA [RL] (SAME SPECS) - Stage " + std::to_string(currentStageIndex_ + 1))
+                : ("SECRET BOSS [fallback AI: models/rl_boss.bin not found]");
+        } else if (gameMode_ == GameMode::HumanVsAI) {
             statusToast_ = (aiFighters_ > 2)
                 ? ("HUMAN vs " + std::to_string(aiFighters_ - 1) + " AI - Stage " +
                    std::to_string(currentStageIndex_ + 1))
@@ -572,7 +614,11 @@ void TankGame::ApplyApiCommands() {
         bool modeChanged = false;
         if (resetCmd.hasMode) {
             GameMode nextMode = GameMode::Normal;
-            if (resetCmd.mode == 3) {
+            if (resetCmd.mode == 5) {
+                nextMode = GameMode::AIVsOmega;
+            } else if (resetCmd.mode == 4) {
+                nextMode = GameMode::SecretBoss;
+            } else if (resetCmd.mode == 3) {
                 nextMode = GameMode::HumanVsAI;
             } else if (resetCmd.mode == 2) {
                 nextMode = GameMode::AIBattle;
@@ -607,7 +653,7 @@ void TankGame::ApplyApiCommands() {
         if (tank == nullptr || !tank->alive) {
             continue;
         }
-        if (tank->control == ControlType::EnemyAI) {
+        if (tank->control == ControlType::EnemyAI || tank->control == ControlType::RlBoss) {
             continue; // External API only drives Player (tank 0) or ExternalAI tanks.
         }
         if (gameMode_ == GameMode::HumanVsAI && tank->control == ControlType::Player) {
@@ -690,6 +736,8 @@ void TankGame::StepSimulation(float dt) {
 
         if (tank.control == ControlType::Player) {
             UpdatePlayerTank(tank, dt);
+        } else if (tank.control == ControlType::RlBoss) {
+            UpdateRlBossTank(tank, dt);
         } else if (tank.control == ControlType::ExternalAI) {
             UpdateExternalAITank(tank, dt);
         } else {
@@ -747,7 +795,8 @@ void TankGame::StepSimulation(float dt) {
         }
     }
 
-    if (gameMode_ == GameMode::AIBattle || gameMode_ == GameMode::HumanVsAI) {
+    if (gameMode_ == GameMode::AIBattle || gameMode_ == GameMode::HumanVsAI ||
+        gameMode_ == GameMode::SecretBoss || gameMode_ == GameMode::AIVsOmega) {
         const int alive = CountAliveTanks();
         if (alive <= 1) {
             std::string winner = "DRAW";
@@ -840,11 +889,21 @@ void TankGame::Update(float dt) {
         }
     }
 
+    if (IsKeyPressed(KEY_F9)) {
+        const bool ok = ReloadRlBossModel();
+        statusToast_ = ok ? "RL Model Reloaded: models/rl_boss.bin" : "RL Model Not Found: models/rl_boss.bin";
+        statusToastTimer_ = 2.0f;
+    }
+
     if (IsKeyPressed(KEY_TAB)) {
         GameMode nextMode = GameMode::Normal;
         if (gameMode_ == GameMode::Normal) {
             nextMode = GameMode::HumanVsAI;
         } else if (gameMode_ == GameMode::HumanVsAI) {
+            nextMode = GameMode::SecretBoss;
+        } else if (gameMode_ == GameMode::SecretBoss) {
+            nextMode = GameMode::AIVsOmega;
+        } else if (gameMode_ == GameMode::AIVsOmega) {
             nextMode = GameMode::AIVsCpu;
         } else if (gameMode_ == GameMode::AIVsCpu) {
             nextMode = GameMode::AIBattle;
@@ -928,7 +987,8 @@ void TankGame::Update(float dt) {
     if (IsKeyPressed(KEY_ENTER)) {
         if (state_ == GameState::Victory) {
             if (campaignCleared_ && IsCampaignMode()) {
-                StartNewCampaign(0);
+                // 全30ステージクリア後の Enter で裏ボス戦（OMEGA [RL]）へ挑戦
+                SetGameMode(GameMode::SecretBoss, 2);
             } else {
                 LoadStage((currentStageIndex_ + 1) % kStageCount);
             }
@@ -1128,7 +1188,11 @@ void TankGame::UpdateInteractiveBgm() {
     const bool pausedThinking = (stepSyncMode_ && stepBudget_ <= 0.0001f);
     std::array<float, SoundSystem::kBgmTrackCount> targets = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
-    if (gameMode_ == GameMode::AIBattle || gameMode_ == GameMode::HumanVsAI) {
+    if (gameMode_ == GameMode::SecretBoss || gameMode_ == GameMode::AIVsOmega) {
+        // 裏ボス戦は全6トラックフル稼働（緊迫アルペジオ＋スナイパー警報＋ボス重厚コード＆キック）
+        targets = {1.0f, pausedThinking ? 0.15f : 1.0f, 1.0f, 0.85f, pausedThinking ? 1.0f : 0.0f, 1.0f};
+    } else if (gameMode_ == GameMode::AIBattle || gameMode_ == GameMode::HumanVsAI) {
+        targets[0] = 1.0f;
         targets[1] = pausedThinking ? 0.15f : 1.0f;
         targets[2] = 0.85f;
         targets[3] = 0.0f;
@@ -1224,6 +1288,125 @@ void TankGame::UpdateExternalAITank(Tank& tank, float dt) {
     if (tank.extMinePending) {
         TryPlaceBomb(tank);
         tank.extMinePending = false;
+    }
+}
+
+// 深層強化学習モデル（OMEGA [RL]）による戦車制御。機体性能はプレイヤーと完全同一。
+void TankGame::UpdateRlBossTank(Tank& tank, float dt) {
+    if (!rlBossLoaded_) {
+        UpdateExternalTacticalAI(tank, dt);
+        return;
+    }
+
+    // 本番ゲームの盤面を rl_policy 共通構造体へスナップショット変換
+    std::vector<RlObstacle> rlObs;
+    rlObs.reserve(obstacles_.size());
+    for (const Obstacle& o : obstacles_) {
+        if (o.destroyed) continue;
+        const int t = (o.type == TileType::Solid) ? 0 : ((o.type == TileType::Destructible) ? 1 : 2);
+        rlObs.push_back(RlObstacle{o.rect.x, o.rect.y, o.rect.width, o.rect.height, t, false});
+    }
+
+    std::vector<RlTank> rlTanks;
+    rlTanks.reserve(tanks_.size());
+    int selfIdx = -1;
+    const float invDt = (dt > 1e-4f) ? (1.0f / dt) : 60.0f;
+    for (std::size_t i = 0; i < tanks_.size(); ++i) {
+        const Tank& tk = tanks_[i];
+        if (tk.id == tank.id) {
+            selfIdx = static_cast<int>(i);
+        }
+        rlTanks.push_back(RlTank{
+            tk.id, tk.pos.x, tk.pos.y,
+            (tk.pos.x - tk.prevPos.x) * invDt,
+            (tk.pos.y - tk.prevPos.y) * invDt,
+            tk.bodyAngle, tk.turretAngle, tk.radius,
+            std::max(0, tk.maxBullets - CountActiveBullets(tk.id)),
+            tk.fireCooldown,
+            std::max(0, tk.maxBombs - CountActiveBombs(tk.id)),
+            tk.alive, tk.isStealth
+        });
+    }
+
+    std::vector<RlBullet> rlBullets;
+    rlBullets.reserve(bullets_.size());
+    for (const Bullet& b : bullets_) {
+        if (b.active) {
+            rlBullets.push_back(RlBullet{b.ownerId, b.pos.x, b.pos.y, b.vel.x, b.vel.y, b.radius, b.bouncesRemaining});
+        }
+    }
+
+    std::vector<RlBomb> rlBombs;
+    rlBombs.reserve(bombs_.size());
+    for (const Bomb& m : bombs_) {
+        if (m.active) {
+            rlBombs.push_back(RlBomb{m.ownerId, m.pos.x, m.pos.y, m.radius, m.blastRadius, m.fuseTimer, m.armTimer, m.ownerCleared});
+        }
+    }
+
+    std::vector<RlSmokeClue> rlClues;
+    if (!smokeParticles_.empty()) {
+        rlClues.push_back(RlSmokeClue{smokeParticles_.back().pos.x, smokeParticles_.back().pos.y});
+    } else if (!treadMarks_.empty()) {
+        rlClues.push_back(RlSmokeClue{treadMarks_.back().pos.x, treadMarks_.back().pos.y});
+    }
+
+    RlArenaView view;
+    view.obstacles = rlObs.data();
+    view.obstacleCount = static_cast<int>(rlObs.size());
+    view.tanks = rlTanks.data();
+    view.tankCount = static_cast<int>(rlTanks.size());
+    view.bullets = rlBullets.data();
+    view.bulletCount = static_cast<int>(rlBullets.size());
+    view.bombs = rlBombs.data();
+    view.bombCount = static_cast<int>(rlBombs.size());
+    view.clues = rlClues.data();
+    view.clueCount = static_cast<int>(rlClues.size());
+    view.elapsedTime = elapsedTime_;
+
+    float obs[kRlObsDim]{};
+    float mask[kRlMaskDim]{};
+    RlAimContext ctx{};
+    BuildRlObservation(view, selfIdx, obs, mask, ctx);
+
+    if (tank.rlActionStep <= 0) {
+        // 60Hz 最速反応・決定論モードで最高精度の手を選択
+        rlBossNet_.SelectAction(obs, mask, true, 0.0f, rng_, tank.rlCachedActions);
+        tank.rlActionStep = kRlFrameSkip;
+    }
+    --tank.rlActionStep;
+
+    RlVec2 moveDir{};
+    float aimAngle = tank.turretAngle;
+    bool fire = false;
+    bool placeMine = false;
+    DecodeRlAction(tank.rlCachedActions[0], tank.rlCachedActions[1],
+                   tank.rlCachedActions[2], tank.rlCachedActions[3],
+                   rlTanks[static_cast<std::size_t>(selfIdx)], ctx,
+                   moveDir, aimAngle, fire, placeMine);
+
+    // プレイヤーと完全に同一の移動物理（8-DIR 相当）・砲塔速度・発射・地雷制限
+    if (std::hypot(moveDir.x, moveDir.y) > 0.05f) {
+        const float targetAngle = std::atan2(moveDir.y, moveDir.x);
+        const float diff = NormalizeAngle(targetAngle - tank.bodyAngle);
+        const float maxStep = kDirectionalTurnSpeed * dt;
+        tank.bodyAngle = NormalizeAngle(tank.bodyAngle + ClampFloat(diff, -maxStep, maxStep));
+        const float newDiff = NormalizeAngle(targetAngle - tank.bodyAngle);
+        const float alignment = std::max(0.0f, std::cos(newDiff));
+        const Vector2 forward = AngleToDir(tank.bodyAngle);
+        tank.pos.x += forward.x * tank.moveSpeed * alignment * dt;
+        tank.pos.y += forward.y * tank.moveSpeed * alignment * dt;
+    }
+
+    // プレイヤーのマウス照準と同一の即時スナップ照準（機体性能は完全同一）
+    tank.turretAngle = aimAngle;
+
+    // 自爆弾（至近壁跳弾・1回反射自撃・危険地雷誤射）を安全ガード
+    if (fire && !IsShotSelfDangerous(view, selfIdx, aimAngle) && TryFireBullet(tank)) {
+        tank.fireCooldown = tank.fireInterval;
+    }
+    if (placeMine) {
+        TryPlaceBomb(tank);
     }
 }
 
@@ -1854,11 +2037,15 @@ void TankGame::UpdateSmokeParticles(float dt) {
 // 外部API（GET /state）向けに盤面・戦車・弾・地雷・痕跡を JSON 文字列化（白ステルスは非公開）。
 std::string TankGame::BuildStateJson() const {
     const StageDef& stage = kStages[static_cast<std::size_t>(currentStageIndex_)];
-    const char* modeStr = (gameMode_ == GameMode::AIBattle)
-        ? "ai_battle"
-        : ((gameMode_ == GameMode::HumanVsAI)
-               ? "human_vs_ai"
-               : ((gameMode_ == GameMode::AIVsCpu) ? "ai_vs_cpu" : "normal"));
+    const char* modeStr = (gameMode_ == GameMode::AIVsOmega)
+        ? "ai_vs_omega"
+        : ((gameMode_ == GameMode::SecretBoss)
+               ? "secret_boss"
+               : ((gameMode_ == GameMode::AIBattle)
+                      ? "ai_battle"
+                      : ((gameMode_ == GameMode::HumanVsAI)
+                             ? "human_vs_ai"
+                             : ((gameMode_ == GameMode::AIVsCpu) ? "ai_vs_cpu" : "normal"))));
     const char* stateStr = "playing";
     if (state_ == GameState::Victory) {
         stateStr = "victory";
@@ -1925,10 +2112,14 @@ std::string TankGame::BuildStateJson() const {
 
         const char* role = (t.control == ControlType::Player)
             ? "player"
-            : ((t.control == ControlType::ExternalAI) ? "external_ai" : "enemy_ai");
-        const char* specName = (t.specIndex >= 0 && t.specIndex < kEnemySpecCount)
-            ? kEnemySpecs[static_cast<std::size_t>(t.specIndex)].name
-            : (t.control == ControlType::Player ? "Player" : "Fighter");
+            : ((t.control == ControlType::ExternalAI)
+                   ? "external_ai"
+                   : ((t.control == ControlType::RlBoss) ? "rl_boss" : "enemy_ai"));
+        const char* specName = (t.control == ControlType::RlBoss)
+            ? "OMEGA [RL]"
+            : ((t.specIndex >= 0 && t.specIndex < kEnemySpecCount)
+                   ? kEnemySpecs[static_cast<std::size_t>(t.specIndex)].name
+                   : (t.control == ControlType::Player ? "Player" : "Fighter"));
         const int ammoLeft = std::max(0, t.maxBullets - CountActiveBullets(t.id));
         const int minesLeft = std::max(0, t.maxBombs - CountActiveBombs(t.id));
 
@@ -2006,7 +2197,7 @@ std::string TankGame::BuildStateJson() const {
 
 void TankGame::DrawCrosshair() const {
     if (state_ != GameState::Playing ||
-        (gameMode_ != GameMode::Normal && gameMode_ != GameMode::HumanVsAI)) {
+        (gameMode_ != GameMode::Normal && gameMode_ != GameMode::HumanVsAI && gameMode_ != GameMode::SecretBoss)) {
         return;
     }
     const Vector2 mouse = GetMousePosition();
@@ -2046,6 +2237,44 @@ void TankGame::DrawHud() const {
     if (gameMode_ == GameMode::AIBattle) {
         const std::string aliveText = "AI BATTLE  ALIVE:" + std::to_string(CountAliveTanks());
         DrawText(aliveText.c_str(), 225, 10, 14, Color{160, 235, 255, 255});
+    } else if (gameMode_ == GameMode::AIVsOmega) {
+        const Tank* aiChallenger = nullptr;
+        for (const Tank& t : tanks_) {
+            if (t.control == ControlType::ExternalAI) {
+                aiChallenger = &t;
+                break;
+            }
+        }
+        const int remainingAmmo = (aiChallenger != nullptr)
+            ? std::max(0, aiChallenger->maxBullets - CountActiveBullets(aiChallenger->id))
+            : 0;
+        const int remainingBombs = (aiChallenger != nullptr)
+            ? std::max(0, aiChallenger->maxBombs - CountActiveBombs(aiChallenger->id))
+            : 0;
+        const std::string ammoText = "A:" + std::to_string(remainingAmmo) + "/" +
+                                     std::to_string(kMaxBulletsPerTank);
+        const std::string bombText = "B:" + std::to_string(remainingBombs);
+
+        DrawText("OMEGA", 216, 10, 14, Color{255, 206, 86, 255});
+        DrawText(ammoText.c_str(), 274, 10, 14, RAYWHITE);
+        DrawText(bombText.c_str(), 322, 10, 14, (remainingBombs > 0) ? SKYBLUE : GRAY);
+        DrawText(rlBossLoaded_ ? "RL" : "AI", 358, 10, 14, rlBossLoaded_ ? Color{95, 240, 255, 255} : ORANGE);
+    } else if (gameMode_ == GameMode::SecretBoss) {
+        const Tank* player = FindPlayerTank();
+        const int remainingAmmo = (player != nullptr)
+            ? std::max(0, player->maxBullets - CountActiveBullets(player->id))
+            : 0;
+        const int remainingBombs = (player != nullptr)
+            ? std::max(0, player->maxBombs - CountActiveBombs(player->id))
+            : 0;
+        const std::string ammoText = "A:" + std::to_string(remainingAmmo) + "/" +
+                                     std::to_string(kMaxBulletsPerTank);
+        const std::string bombText = "B:" + std::to_string(remainingBombs);
+
+        DrawText("OMEGA", 216, 10, 14, Color{255, 206, 86, 255});
+        DrawText(ammoText.c_str(), 274, 10, 14, RAYWHITE);
+        DrawText(bombText.c_str(), 322, 10, 14, (remainingBombs > 0) ? SKYBLUE : GRAY);
+        DrawText(rlBossLoaded_ ? "RL" : "AI", 358, 10, 14, rlBossLoaded_ ? Color{95, 240, 255, 255} : ORANGE);
     } else if (gameMode_ == GameMode::HumanVsAI) {
         const Tank* player = FindPlayerTank();
         const int remainingAmmo = (player != nullptr)
@@ -2085,9 +2314,11 @@ void TankGame::DrawHud() const {
 
     const std::string modeTag = (gameMode_ == GameMode::AIBattle)
         ? "AIxAI"
-        : ((gameMode_ == GameMode::AIVsCpu)
-               ? "AIvCPU"
-               : ((controlMode_ == ControlMode::Tank) ? "TANK[C]" : "8-DIR[C]"));
+        : ((gameMode_ == GameMode::AIVsOmega)
+               ? "AIvRL"
+               : ((gameMode_ == GameMode::AIVsCpu)
+                      ? "AIvCPU"
+                      : ((controlMode_ == ControlMode::Tank) ? "TANK[C]" : "8-DIR[C]")));
     DrawText(modeTag.c_str(), 398, 10, 14, Color{160, 235, 170, 255});
 
     std::string apiText = "API:OFF";
@@ -2106,11 +2337,15 @@ void TankGame::DrawHud() const {
 
     const char* hint = (gameMode_ == GameMode::AIBattle)
         ? "AI vs AI | Tab:Mode | F8:StepSync | P:Replay | F10:Save | Arrows:Stage | M:Mute"
-        : ((gameMode_ == GameMode::HumanVsAI)
-               ? "Human vs AI | WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode R:Rematch Arrows:Stage"
-               : ((gameMode_ == GameMode::AIVsCpu)
-                      ? "AI vs CPU | Tab:Mode | F8:StepSync | P:Replay | 1-9:Spawn | Arrows:Stage | M:Mute"
-                      : "WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode F8:StepSync P:Replay M:Mute"));
+        : ((gameMode_ == GameMode::AIVsOmega)
+               ? "AI vs OMEGA [RL] | Tab:Mode | F8:StepSync | P:Replay | F9:ReloadRL | Arrows:Stage | M:Mute"
+               : ((gameMode_ == GameMode::SecretBoss)
+                      ? "SECRET BOSS [SAME SPECS] | WASD:Move LClick:Fire Space:Bomb C:Ctrl R:Rematch F9:ReloadRL"
+                      : ((gameMode_ == GameMode::HumanVsAI)
+                             ? "Human vs AI | WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode R:Rematch Arrows:Stage"
+                             : ((gameMode_ == GameMode::AIVsCpu)
+                                    ? "AI vs CPU | Tab:Mode | F8:StepSync | P:Replay | 1-9:Spawn | Arrows:Stage | M:Mute"
+                                    : "WASD:Move LClick:Fire Space:Bomb C:Ctrl Tab:Mode F8:StepSync P:Replay M:Mute"))));
     const int hintWidth = MeasureText(hint, 13);
     DrawText(hint, (kScreenWidth - hintWidth) / 2, kScreenHeight - 21, 13, Color{230, 230, 230, 255});
 
@@ -2159,9 +2394,33 @@ void TankGame::DrawEndOverlay() const {
                 titleColor = Color{255, 115, 105, 255};
             }
             subtitle = "ENTER: Next Stage  |  R: Rematch  |  Tab: Mode";
+        } else if (gameMode_ == GameMode::AIVsOmega) {
+            if (winnerName_ == "DRAW") {
+                title = "DRAW!";
+                titleColor = LIGHTGRAY;
+            } else if (winnerName_.find("OMEGA") != std::string::npos) {
+                title = winnerName_ + " WINS!";
+                titleColor = Color{255, 86, 120, 255};
+            } else {
+                title = winnerName_ + " DEFEATED OMEGA!";
+                titleColor = Color{95, 245, 255, 255};
+            }
+            subtitle = "ENTER: Next Arena  |  R: Rematch  |  Tab: Mode";
+        } else if (gameMode_ == GameMode::SecretBoss) {
+            if (winnerName_ == "DRAW") {
+                title = "DRAW!";
+                titleColor = LIGHTGRAY;
+            } else if (winnerName_ == "PLAYER") {
+                title = "OMEGA [RL] DEFEATED!";
+                titleColor = Color{95, 245, 255, 255};
+            } else {
+                title = winnerName_ + " WINS!";
+                titleColor = Color{255, 86, 120, 255};
+            }
+            subtitle = "ENTER: Next Arena  |  R: Rematch  |  Tab: Mode";
         } else if (campaignCleared_) {
             title = "ALL 30 STAGES CLEAR!";
-            subtitle = "ENTER / R: Play Again from Stage 1  |  Tab: Mode";
+            subtitle = "ENTER: Challenge Secret Boss (OMEGA [RL])  |  R: Stage 1";
         } else {
             title = "STAGE CLEAR!";
             subtitle = "ENTER: Next Stage  |  R: Replay  |  1-9: Spawn";

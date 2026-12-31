@@ -27,6 +27,12 @@ int main(int argc, char* argv[]) {
             startMode = GameMode::AIVsCpu;
         } else if (std::strcmp(argv[i], "--human-vs-ai") == 0) {
             startMode = GameMode::HumanVsAI;
+        } else if (std::strcmp(argv[i], "--rl-boss") == 0 || std::strcmp(argv[i], "--secret-boss") == 0) {
+            startMode = GameMode::SecretBoss;
+        } else if (std::strcmp(argv[i], "--ai-vs-omega") == 0 ||
+                   std::strcmp(argv[i], "--llm-vs-omega") == 0 ||
+                   std::strcmp(argv[i], "--ai-vs-rl") == 0) {
+            startMode = GameMode::AIVsOmega;
         } else if (std::strcmp(argv[i], "--fighters") == 0 && i + 1 < argc) {
             fighters = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--stage") == 0 && i + 1 < argc) {

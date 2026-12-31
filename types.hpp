@@ -81,14 +81,17 @@ enum class TileType {
 enum class ControlType {
     Player,
     EnemyAI,
-    ExternalAI
+    ExternalAI,
+    RlBoss
 };
 
 enum class GameMode {
     Normal,
     AIVsCpu,
     AIBattle,
-    HumanVsAI
+    HumanVsAI,
+    SecretBoss,
+    AIVsOmega
 };
 
 enum class ControlMode {
@@ -428,6 +431,9 @@ struct Tank {
     AimType aimType = AimType::DirectLOS;
     bool canDodgeBullets = false;
     bool isStealth = false;
+    bool isRlBoss = false;
+    int rlActionStep = 0;
+    int rlCachedActions[4] = {0, 31, 0, 0};
     bool alive = true;
 
     Color bodyColor = BLUE;
@@ -507,9 +513,24 @@ struct Tank {
         DrawRectanglePro(leftTread, treadOrigin, bodyDeg, treadColor);
         DrawRectanglePro(rightTread, treadOrigin, bodyDeg, treadColor);
 
+        const float hullOffset = bodyLength * 0.5f;
         const Rectangle hull = Rectangle{pos.x, pos.y, bodyLength, bodyWidth};
-        const Vector2 hullOrigin = Vector2{bodyLength * 0.5f, bodyWidth * 0.5f};
-        DrawRectanglePro(hull, hullOrigin, bodyDeg, bodyColor);
+        const Vector2 hullOrigin = Vector2{hullOffset, bodyWidth * 0.5f};
+        if (isRlBoss) {
+            const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(GetTime()) * 6.5f);
+            DrawCircleLines(static_cast<int>(pos.x), static_cast<int>(pos.y),
+                            radius + 5.0f + pulse * 3.0f,
+                            Color{95, 235, 255, static_cast<unsigned char>(90.0f + 95.0f * pulse)});
+            DrawRectanglePro(hull, hullOrigin, bodyDeg, Color{28, 16, 26, 255});
+            const Rectangle goldTrim = Rectangle{pos.x, pos.y, bodyLength - 3.0f, bodyWidth - 3.0f};
+            const Vector2 trimOrigin = Vector2{(bodyLength - 3.0f) * 0.5f, (bodyWidth - 3.0f) * 0.5f};
+            DrawRectanglePro(goldTrim, trimOrigin, bodyDeg, Color{212, 164, 52, 255});
+            const Rectangle innerHull = Rectangle{pos.x, pos.y, bodyLength - 7.0f, bodyWidth - 7.0f};
+            const Vector2 innerOrigin = Vector2{(bodyLength - 7.0f) * 0.5f, (bodyWidth - 7.0f) * 0.5f};
+            DrawRectanglePro(innerHull, innerOrigin, bodyDeg, Color{42, 18, 34, 255});
+        } else {
+            DrawRectanglePro(hull, hullOrigin, bodyDeg, bodyColor);
+        }
 
         const float stripeOffset = bodyLength * 0.34f;
         const Rectangle frontStripe = Rectangle{
@@ -529,10 +550,15 @@ struct Tank {
 
         const float turretRadius = 9.5f;
         DrawCircleV(pos, turretRadius, turretColor);
-        const Color rimColor = (specIndex == 8)
-            ? Color{120, 128, 146, 230}
-            : Color{20, 20, 20, 200};
+        const Color rimColor = isRlBoss
+            ? Color{238, 198, 72, 255}
+            : ((specIndex == 8) ? Color{120, 128, 146, 230} : Color{20, 20, 20, 200});
         DrawCircleLines(static_cast<int>(pos.x), static_cast<int>(pos.y), turretRadius, rimColor);
+        if (isRlBoss) {
+            const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(GetTime()) * 8.0f);
+            DrawCircleV(pos, 3.8f + pulse * 1.2f, Color{90, 245, 255, 240});
+            DrawCircleV(pos, 2.0f, RAYWHITE);
+        }
 
         if (!displayName.empty()) {
             const int fontSize = 12;

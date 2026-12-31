@@ -4,6 +4,7 @@
 #include "api_server.hpp"
 #include "audio.hpp"
 #include "replay.hpp"
+#include "rl_policy.hpp"
 #include "types.hpp"
 
 #include <array>
@@ -30,9 +31,11 @@ public:
     void Draw() const;
 
 private:
-    // 音声・外部HTTP APIサーバー・リプレイ機能
+    // 音声・外部HTTP APIサーバー・リプレイ機能・強化学習裏ボスモデル
     SoundSystem audio_;
     ApiServer apiServer_;
+    RlPolicyNet rlBossNet_;
+    bool rlBossLoaded_ = false;
 
     // ステージ内エンティティ一覧（地形・戦車・弾・地雷・エフェクト）
     std::vector<Obstacle> obstacles_;
@@ -95,7 +98,9 @@ private:
     void UpdatePlayerTank(Tank& tank, float dt);
     void UpdateExternalAITank(Tank& tank, float dt);
     void UpdateExternalTacticalAI(Tank& tank, float dt);
+    void UpdateRlBossTank(Tank& tank, float dt);
     void UpdateEnemyAI(Tank& tank, float dt);
+    bool ReloadRlBossModel();
     void StepSimulation(float dt);
     void PlaySfx(SoundId id);
     ReplayFrame CaptureReplayFrame() const;

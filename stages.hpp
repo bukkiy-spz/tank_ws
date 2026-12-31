@@ -1,7 +1,12 @@
 // stages.hpp: 全30ステージ（6ワールド×5ステージ）の 20x15 マップ定義を格納。
 #pragma once
 
+#ifndef RL_HEADLESS
 #include "types.hpp"
+#else
+constexpr int kGridCols = 20;
+constexpr int kGridRows = 15;
+#endif
 
 #include <array>
 

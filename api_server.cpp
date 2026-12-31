@@ -447,7 +447,11 @@ void ApiServer::HandleClient(std::uintptr_t clientSocket) {
         if (TryGetJsonString(body, "mode", mode)) {
             const std::string lm = ToLowerAscii(mode);
             reset.hasMode = true;
-            if (lm == "ai_battle") {
+            if (lm == "ai_vs_omega" || lm == "llm_vs_omega" || lm == "ai_vs_rl") {
+                reset.mode = 5;
+            } else if (lm == "secret_boss" || lm == "rl_boss" || lm == "omega") {
+                reset.mode = 4;
+            } else if (lm == "ai_battle") {
                 reset.mode = 2;
             } else if (lm == "human_vs_ai" || lm == "player_vs_ai" || lm == "p_vs_ai") {
                 reset.mode = 3;

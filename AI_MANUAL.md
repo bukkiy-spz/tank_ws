@@ -113,7 +113,7 @@
 { "stage": 0, "mode": "ai_vs_cpu", "fighters": 2, "new_run": true }
 ```
 - `stage`: `0`〜`29`（全 30 ステージ、省略時は現在ステージ維持）
-- `mode`: `"normal"` / `"human_vs_ai"`（人間 `id=0` と同一性能の AI `id=1..` が対戦）/ `"ai_vs_cpu"`（AI が色付き CPU 全9種と戦う）/ `"ai_battle"`（AI 同士対戦）
+- `mode`: `"normal"` / `"human_vs_ai"`（人間 `id=0` と同一性能の AI `id=1..` が対戦）/ `"secret_boss"`（人間 vs 裏ボス `OMEGA [RL]`）/ `"ai_vs_omega"`（外部 AI `id=0` vs 裏ボス `OMEGA [RL]` `id=1`）/ `"ai_vs_cpu"`（AI が色付き CPU 全9種と戦う）/ `"ai_battle"`（AI 同士対戦）
 - `fighters`: `ai_battle` / `human_vs_ai` 時の合計参戦数（`2`〜`4`）
 - `new_run`: `true` なら残機を `3` にリセットしてキャンペーン開始
 

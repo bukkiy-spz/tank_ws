@@ -793,7 +793,7 @@ def run_step_sync_loop(active: list[tuple[int, str]], base_url: str, target_mode
                 stage_idx = int(state.get("stage_index", 0))
                 stage_count = int(state.get("stage_count", 30))
                 payload: dict = {"step_sync": True}
-                if target_mode in ("ai_battle", "human_vs_ai"):
+                if target_mode in ("ai_battle", "human_vs_ai", "ai_vs_omega"):
                     payload["mode"] = target_mode
                     payload["fighters"] = needed_fighters
                     payload["stage"] = args.stage if args.stage >= 0 else (stage_idx + 1) % stage_count
@@ -867,7 +867,7 @@ def main() -> int:
                         help="Simulation seconds to advance per step-sync turn")
     parser.add_argument("--interval", type=float, default=1.0, help="Min seconds between LLM requests (real-time)")
     parser.add_argument("--auto-reset", action="store_true", help="Auto-advance / retry after finish")
-    parser.add_argument("--mode", choices=["auto", "normal", "human_vs_ai", "ai_vs_cpu", "ai_battle"], default="auto")
+    parser.add_argument("--mode", choices=["auto", "normal", "human_vs_ai", "ai_vs_cpu", "ai_battle", "ai_vs_omega", "secret_boss"], default="auto")
     parser.add_argument("--stage", type=int, default=-1, help="Stage index (0-29) for initial/auto reset")
     parser.add_argument("--gemini-model", default="gemini-2.5-flash")
     parser.add_argument("--openai-model", default="gpt-4o-mini")
@@ -898,12 +898,21 @@ def main() -> int:
 
     target_mode = args.mode
     if target_mode == "auto":
-        if all(i >= 1 for i, _ in active) or (state.get("mode") == "human_vs_ai" and not any(i == 0 for i, _ in active)):
+        if state.get("mode") == "ai_vs_omega" and any(i == 0 for i, _ in active):
+            target_mode = "ai_vs_omega"
+        elif all(i >= 1 for i, _ in active) or (state.get("mode") == "human_vs_ai" and not any(i == 0 for i, _ in active)):
             target_mode = "human_vs_ai"
         elif len(active) >= 2:
             target_mode = "ai_battle"
         else:
             target_mode = "ai_vs_cpu"
+
+    if target_mode == "ai_vs_omega" and any(i >= 1 for i, _ in active):
+        print(
+            "[WARN] In ai_vs_omega mode, tank_id 1 is OMEGA [RL]. Use --p0 (e.g. --p0 local or --p0 bot) for the challenger AI.",
+            file=sys.stderr,
+            flush=True,
+        )
 
     if target_mode == "human_vs_ai" and any(i == 0 for i, _ in active):
         print(
@@ -954,7 +963,7 @@ def main() -> int:
                         print(f"State={st} stage={stage_idx + 1}/{stage_count} lives={cur.get('lives')} winner={cur.get('winner')} replay={cur.get('last_replay')}", flush=True)
                         time.sleep(2.0)
                         payload = {}
-                        if target_mode in ("ai_battle", "human_vs_ai"):
+                        if target_mode in ("ai_battle", "human_vs_ai", "ai_vs_omega"):
                             payload["mode"] = target_mode
                             payload["fighters"] = needed_fighters
                             payload["stage"] = args.stage if args.stage >= 0 else (stage_idx + 1) % stage_count

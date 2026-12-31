@@ -1,7 +1,11 @@
 # ビルド成果物・リプレイ・キャッシュ（プロジェクト固有）
 tank.exe
 *.exe
+*.zip
+# リプレイ・学習チェックポイント（自動生成）
 replays/*.trp
+rl_checkpoints/
+rl_checkpoints_v2/
 __pycache__/
 *.pyc
 *.pyo
