@@ -300,15 +300,15 @@ Start-Process .\tank.exe -ArgumentList "--ai-vs-omega"; python ai_bridge.py --p0
 # ヘッドレス C++ シミュレータ DLL をビルド（rl_sim.cpp / rl_policy.cpp 変更時のみ）
 .\build_rl_sim.bat
 
-# PyTorch ROCm (Python 3.12) で PyTorch ↔ C++ 推論一致を検証
-C:\Users\ibuki\AppData\Local\Programs\Python\Python312\python.exe train_rl.py --verify-parity --steps 0
+# PyTorch (ROCm / CUDA / CPU) 環境で PyTorch ↔ C++ 推論一致を検証
+python train_rl.py --verify-parity --steps 0
 
 # 現在のベストモデルを評価のみ実行（160戦 × 4モード）
-C:\Users\ibuki\AppData\Local\Programs\Python\Python312\python.exe train_rl.py --eval-only --resume rl_checkpoints_v2/best.pt
+python train_rl.py --eval-only --resume rl_checkpoints_v2/best.pt
 
 # 新規学習 V2（RLB2: 192->384->384->256->45, 60Hz反応）
-C:\Users\ibuki\AppData\Local\Programs\Python\Python312\python.exe train_rl.py --steps 6553600 --num-envs 128 --num-threads 12 --rollout-steps 256 --minibatch-size 2048 --ckpt-dir rl_checkpoints_v2
+python train_rl.py --steps 6553600 --num-envs 128 --num-threads 12 --rollout-steps 256 --minibatch-size 2048 --ckpt-dir rl_checkpoints_v2
 
 # チェックポイントから Phase 3/4 仕上げ特訓（ベストモデル自動保護）
-C:\Users\ibuki\AppData\Local\Programs\Python\Python312\python.exe train_rl.py --resume rl_checkpoints_v2/best.pt --start-phase 3 --steps 6553600 --rollout-steps 256 --lr 1.0e-4 --ent-start 0.0025 --ent-end 0.0004 --eval-interval 40 --num-envs 128 --num-threads 12 --minibatch-size 2048 --ckpt-dir rl_checkpoints_v2
+python train_rl.py --resume rl_checkpoints_v2/best.pt --start-phase 3 --steps 6553600 --rollout-steps 256 --lr 1.0e-4 --ent-start 0.0025 --ent-end 0.0004 --eval-interval 40 --num-envs 128 --num-threads 12 --minibatch-size 2048 --ckpt-dir rl_checkpoints_v2
 ```
